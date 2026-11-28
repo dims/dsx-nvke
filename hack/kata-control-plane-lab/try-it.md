@@ -5,7 +5,7 @@ State of 2026-11-28. The guide uses two public branches:
 - `integration/control-plane-kata-pods` of `https://github.com/dims/dsx-nvke`, at [`0ac93949`](https://github.com/dims/dsx-nvke/commit/0ac93949e78731f2ea9e74ea061fc6d986c33f79)
 - `integration/control-plane-kata-pods` of `https://github.com/dims/kata-containers`, at [`96a8d905b`](https://github.com/dims/kata-containers/commit/96a8d905be9767552e1b1abe47eaa1c029588e31)
 
-**Each step and each scenario of this path passed on 2026-11-28, on an amd64 machine and on an arm64 machine, but not in one pass.** On amd64 four steps needed a fix of the branch first (7, 11, 12 and the port of 13). A second pass at the end ran steps 7 to 13 in one go from the public tip, and each passed. Each of the ten scenarios passed. Scenario 6 passed at its second try, on a cluster that was made again: "Known obstacles" has why. The tips moved during the runs, as the fixes came in. A run of the whole path in one pass from one tip is in work. A mark on each step and each scenario says how it ran. Expect to find faults, and tell us where.
+**Each step and each scenario of this path passed on 2026-11-28, on an amd64 machine and on an arm64 machine, but not in one pass.** On amd64 four steps needed a fix of the branch first (7, 11, 12 and the port of 13). A second pass at the end ran steps 7 to 13 in one go from the public tip, and each passed. Each of the ten scenarios passed. Scenario 6 passed at its second try, on a cluster that was made again: "Known obstacles" has why. The tips moved during those runs, as the fixes came in. A third run then passed the whole path in one pass on the arm64 machine, from the state of the two branches that this guide names: each step, each scenario and the clean up at the first try, in 2 hours and 12 minutes. A mark on each step and each scenario says how it ran. Expect to find faults, and tell us where.
 
 ## What the feature is
 
@@ -27,7 +27,7 @@ State of 2026-11-28. The guide uses two public branches:
 
 ## On arm64
 
-State of 2026-11-28. A first run is at its end, on one arm64 machine with `/dev/kvm`. Each step and each scenario passed there, but not in one pass: the scenarios ran over two clusters. The last two lines of this section have the numbers.
+State of 2026-11-28. Two runs are through on one arm64 machine with `/dev/kvm`. In the first run each step and each scenario passed, but not in one pass: the scenarios ran over two clusters. The second run did the whole guide in one pass. The last three lines of this section have the numbers.
 
 - The commands are the same on both architectures. The README and the scripts take the architecture from the machine.
 - The hypervisor differs. Kata Containers 4.4.0 has Cloud Hypervisor with its Rust runtime for amd64 only. On arm64 `up.sh` puts the runtime class `kata-podvm` on QEMU with the same Rust runtime. The guest kernel, the guest image and the name of the runtime class are the same.
@@ -35,12 +35,13 @@ State of 2026-11-28. A first run is at its end, on one arm64 machine with `/dev/
 - Each mark, each time and each number of this guide is from amd64.
 - Steps that passed on arm64: 1 to 13, each as it is written here, on 2026-11-28. The guest kernel of step 3 has the same file name there. Step 4 took 11 minutes, and the base image of step 5 has 1.1 GB. The pod of step 8 runs on QEMU and prints the same kernel version.
 - Scenarios that passed on arm64: 1 to 10, on 2026-11-28. The status was `Provisioned` after 2 minutes and 26 seconds, and each of the four nodes was Ready after 3 minutes and 47 seconds. In scenario 3 the node was Ready again after 55 seconds. The rollout of scenario 5 took 8 minutes and 46 seconds, with no failed call. In scenario 6 the change took 6 minutes and 54 seconds and the rollout after it 7 minutes and 43 seconds, with no failed call. Scenario 8 ran two times. The first time it ran one state before the one that this guide names, without the fix of the gate around the last upgrade step: the upgrade took 8 minutes and 36 seconds, and 1 of 481 calls failed in that step. The second time it ran with the fix, on a cluster that was made again: the upgrade took 13 minutes and 13 seconds, and each of the 732 calls had an answer. The fix adds 45 seconds to the step, and the other minutes are waits of new nodes for their pod network. In scenario 9 the two new workers took 73 seconds, a delete with a new worker 67 seconds and a reboot 16 seconds. Scenario 7 took 40 minutes and 31 seconds, with two waits of 16 minutes, and each of the 2200 calls had an answer. The delete of scenario 10 took 61 seconds, and 58 seconds right after scenario 7. The clean up left no cluster, no container, no network and no loop device of the run.
+- One pass on arm64, on 2026-11-28, from the state of the two branches that this guide names: steps 1 to 13, the ten scenarios in the order of this guide and the clean up, each at its first try and with no step by hand, on a machine with the tools and nothing else of an earlier run. It took 2 hours and 12 minutes from the first clone to the end of the clean up, and 39 minutes to the end of Part 1. No call of the loop on the API failed in any scenario. The upgrade of scenario 8 took 11 minutes, and scenario 7 took 24 minutes and 17 seconds with one wait of 16 minutes. The pass used up to 24 GB of memory and 116 GB of disk above the start.
 
 ## The marks
 
 - **Ran in the first run of 2026-11-28.** The step or the scenario passed as this guide has it, in the first run of the guide on the amd64 machine. The mark has its times, and what a first try showed where a second try was necessary.
 
-Each step and each scenario has this mark now. Each of them passed on the arm64 machine too, on the same day: "On arm64" has that run. A mark says nothing about this path as a whole. A run of the whole path in one pass from one tip is in work.
+Each step and each scenario has this mark now. Each of them passed on the arm64 machine too, on the same day: "On arm64" has that run. A mark says nothing about this path as a whole. The whole path passed in one pass on the arm64 machine, and "On arm64" has that pass.
 
 ## Part 1, set up
 
