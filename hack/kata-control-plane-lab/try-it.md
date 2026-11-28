@@ -2,7 +2,7 @@
 
 State of 2026-11-28. The guide uses two public branches:
 
-- `integration/control-plane-kata-pods` of `https://github.com/dims/dsx-nvke`, at [`0ac93949`](https://github.com/dims/dsx-nvke/commit/0ac93949e78731f2ea9e74ea061fc6d986c33f79)
+- `integration/control-plane-kata-pods` of `https://github.com/dims/dsx-nvke`, at [`dbae7858`](https://github.com/dims/dsx-nvke/commit/dbae78589df83f4e90b7305f7f8ab070fa73f84c)
 - `integration/control-plane-kata-pods` of `https://github.com/dims/kata-containers`, at [`96a8d905b`](https://github.com/dims/kata-containers/commit/96a8d905be9767552e1b1abe47eaa1c029588e31)
 
 **Each step and each scenario of this path passed on 2026-11-28, on an amd64 machine and on an arm64 machine, but not in one pass.** On amd64 four steps needed a fix of the branch first (7, 11, 12 and the port of 13). A second pass at the end ran steps 7 to 13 in one go from the public tip, and each passed. Each of the ten scenarios passed. Scenario 6 passed at its second try, on a cluster that was made again: "Known obstacles" has why. The tips moved during those runs, as the fixes came in. A third run then passed the whole path in one pass on the arm64 machine, from the state of the two branches that this guide names: each step, each scenario and the clean up at the first try, in 2 hours and 12 minutes. A mark on each step and each scenario says how it ran. Expect to find faults, and tell us where.
