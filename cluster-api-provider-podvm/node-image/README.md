@@ -159,6 +159,10 @@ datapath with Geneve, which OVN-Kubernetes needs on a node. `kernel/sockdiag.con
 has 3 options for `ss -K`, which the node agent uses to close the connections of
 a node: without them `ss -K` ends with exit code 0 and closes nothing.
 
+The build host needs a C compiler, `make`, `patch`, `flex`, `bison`, `yq` and
+the headers of `libelf`. `tools/packaging/static-build/kernel/Dockerfile` of
+Kata has the full package list.
+
 Build the kernel with the two files. Start in the root of this repository:
 
 ```bash
@@ -179,10 +183,8 @@ DESTDIR="$PWD/out" PREFIX=/opt/kata build install
 The version, the URL and the options `-x -m` are those of the release kernel,
 for x86_64 and for aarch64, so the kernel differs from the stock kernel only by
 the two files. `-a` names the architecture of the machine. The build is tested
-on x86_64 and on aarch64.
-The build host needs `yq`, `flex`, `bison` and the headers of `libelf`.
-`tools/packaging/static-build/kernel/Dockerfile` of Kata has the full package
-list. The result is `out/opt/kata/share/kata-containers/vmlinux-6.18.62-211`.
+on x86_64 and on aarch64. The result is
+`out/opt/kata/share/kata-containers/vmlinux-6.18.62-211`.
 
 ### The Kata handler and the RuntimeClass
 
