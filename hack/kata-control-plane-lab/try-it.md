@@ -5,7 +5,7 @@ State of 2026-11-28. The guide uses two public branches:
 - `integration/control-plane-kata-pods` of `https://github.com/dims/dsx-nvke`, at `0ac93949`
 - `integration/control-plane-kata-pods` of `https://github.com/dims/kata-containers`, at `96a8d905b`
 
-**Each step and each scenario of this path passed in the first run of the guide, on 2026-11-28, but not in one pass.** Four steps needed a fix of the branch first (7, 11, 12 and the port of 13). A second pass at the end ran steps 7 to 13 in one go from the public tip, and each passed. Each of the ten scenarios passed. Scenario 6 passed at its second try, on a cluster that was made again: "Known obstacles" has why. The tips moved during the run, as the fixes came in. A run of the whole path in one pass from one tip is still open. A mark on each step and each scenario says how it ran. Expect to find faults, and tell us where.
+**Each step and each scenario of this path passed on 2026-11-28, on an amd64 machine and on an arm64 machine, but not in one pass.** On amd64 four steps needed a fix of the branch first (7, 11, 12 and the port of 13). A second pass at the end ran steps 7 to 13 in one go from the public tip, and each passed. Each of the ten scenarios passed. Scenario 6 passed at its second try, on a cluster that was made again: "Known obstacles" has why. The tips moved during the runs, as the fixes came in. A run of the whole path in one pass from one tip is in work. A mark on each step and each scenario says how it ran. Expect to find faults, and tell us where.
 
 ## What the feature is
 
@@ -38,12 +38,9 @@ State of 2026-11-28. A first run is at its end, on one arm64 machine with `/dev/
 
 ## The marks
 
-- **Ran.** The same commands ran, in our lab or in a check of the branch.
-- **Lab.** The same thing ran in our lab, with other commands.
-- **New.** It never ran in any form.
-- **Ran in the first run of 2026-11-28.** The step passed as this guide has it, in the first run of the guide on one machine.
+- **Ran in the first run of 2026-11-28.** The step or the scenario passed as this guide has it, in the first run of the guide on the amd64 machine. The mark has its times, and what a first try showed where a second try was necessary.
 
-A mark says nothing about this path as a whole. No run did the whole path in one pass.
+Each step and each scenario has this mark now. Each of them passed on the arm64 machine too, on the same day: "On arm64" has that run. A mark says nothing about this path as a whole. A run of the whole path in one pass from one tip is in work.
 
 ## Part 1, set up
 
@@ -115,7 +112,7 @@ Run the commands for `kata-containers.img` of the README, section "1. Build the 
 
 Run the two commands of `cluster-api-provider-podvm/node-image/README.md`, section "The base image".
 
-- **See.** `docker image inspect cwe-capd-kindest-node:local --format '{{.Size}}'` prints a size of about 1.2 GB. The lab measured 103 s and 39 s for the two commands.
+- **See.** `docker image inspect cwe-capd-kindest-node:local --format '{{.Size}}'` prints a size of about 1.2 GB.
 
 ### 6. Build the other images and nvkectl
 
@@ -313,7 +310,7 @@ done
 ```
 
 - **Pass.** With four nodes: 16 lines for the pods and 4 lines for the Service, each with `ok`. The Service lines also prove the name service.
-- **If not.** Lines that fail only between a control plane node and the worker mean that the tunnels of the pod network do not work between the two. That is the part of the one node network that never ran.
+- **If not.** Lines that fail only between a control plane node and the worker mean that the tunnels of the pod network do not work between the two.
 
 ### Scenario 3, a lost pod comes back
 
