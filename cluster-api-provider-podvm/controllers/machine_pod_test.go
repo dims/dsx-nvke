@@ -330,7 +330,7 @@ func TestPodAffinityTurnsTheFailureDomainIntoANodeRule(t *testing.T) {
 			infraCluster := newInfraCluster()
 			infraCluster.Spec.FailureDomainLabelKey = test.labelKey
 
-			affinity := podAffinity(owner, infraCluster)
+			affinity := podAffinity(newInfraMachine(testMachineName), owner, infraCluster)
 
 			if test.wantTerms == nil {
 				require.Nil(t, affinity.NodeAffinity)
@@ -377,6 +377,145 @@ func TestMachineReconcilerPlacesThePodInTheFailureDomainOfTheMachine(t *testing.
 		nodeTerm("topology.kubernetes.io/zone", "host-2"),
 		nodeTerm("kubernetes.io/hostname", "host-2"),
 	}, pod.Spec.Affinity.NodeAffinity.RequiredDuringSchedulingIgnoredDuringExecution.NodeSelectorTerms)
+}
+
+// A machine that has a place keeps it. The provider records the failure
+// domain one time, when the pod first has a node, from the node rule of that
+// pod. Each later pod gets the rule of the record, also when a caller moved
+// the Machine in the meantime: the volumes of the machine are where the first
+// pod ran. A machine with no record follows the Machine as before.
+func TestMachineReconcilerRecordsTheFailureDomainOfAPlacedMachine(t *testing.T) {
+	const otherFailureDomain = "host-1"
+
+	tests := []struct {
+		name string
+		// builtFor is the failure domain of the Machine when the provider
+		// makes the first pod.
+		builtFor string
+		// movedBeforeTheRecord moves the Machine after the scheduler placed
+		// the pod and before the provider sees the node.
+		movedBeforeTheRecord bool
+		wantRecord           string
+		// wantLaterDomain is the failure domain of the pod that the provider
+		// makes after the first pod is lost. The Machine names another
+		// failure domain by then.
+		wantLaterDomain string
+		// wantLastRecord is the record after that later pod has a node too.
+		wantLastRecord string
+	}{
+		{
+			name:            "the Machine names a failure domain",
+			builtFor:        testFailureDomain,
+			wantRecord:      testFailureDomain,
+			wantLaterDomain: testFailureDomain,
+			wantLastRecord:  testFailureDomain,
+		},
+		{
+			name:                 "a caller moved the Machine after the pod got its node",
+			builtFor:             testFailureDomain,
+			movedBeforeTheRecord: true,
+			wantRecord:           testFailureDomain,
+			wantLaterDomain:      testFailureDomain,
+			wantLastRecord:       testFailureDomain,
+		},
+		{
+			name:            "the Machine names no failure domain, so the machine has no record",
+			wantRecord:      "",
+			wantLaterDomain: otherFailureDomain,
+			wantLastRecord:  otherFailureDomain,
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			reconciler, k8sClient := newMachineReconcilerInFailureDomain(t, test.builtFor)
+			reconcileMachine(t, reconciler, testMachineName)
+			// A pod with no node is no place.
+			require.Empty(t, getInfraMachine(t, k8sClient, testMachineName).Status.FailureDomain)
+
+			bindPod(t, k8sClient, testMachineName, "host-node-a")
+			if test.movedBeforeTheRecord {
+				setMachineFailureDomain(t, k8sClient, testMachineName, otherFailureDomain)
+			}
+			reconcileMachine(t, reconciler, testMachineName)
+			require.Equal(t, test.wantRecord, getInfraMachine(t, k8sClient, testMachineName).Status.FailureDomain)
+
+			// A caller moves the Machine. The pod has a node and stays, and
+			// the record does not change.
+			setMachineFailureDomain(t, k8sClient, testMachineName, otherFailureDomain)
+			markKept(t, k8sClient, &corev1.Pod{}, testMachineName)
+			reconcileMachine(t, reconciler, testMachineName)
+			requireKept(t, k8sClient, &corev1.Pod{}, testMachineName)
+			require.Equal(t, test.wantRecord, getInfraMachine(t, k8sClient, testMachineName).Status.FailureDomain)
+
+			// The pod is lost. The new pod has the node rule of the record,
+			// and of the Machine when there is no record.
+			require.NoError(t, k8sClient.Delete(context.Background(), getPod(t, k8sClient, testMachineName)))
+			reconcileMachine(t, reconciler, testMachineName)
+			laterPod := getPod(t, k8sClient, testMachineName)
+			require.Empty(t, laterPod.Spec.NodeName)
+			require.Equal(t, test.wantLaterDomain, podFailureDomain(laterPod))
+
+			// The node agent never answered, so the machine is not
+			// provisioned. Its new pod waits and does not follow the Machine.
+			require.Nil(t, getInfraMachine(t, k8sClient, testMachineName).Status.Initialization.Provisioned)
+			markKept(t, k8sClient, &corev1.Pod{}, testMachineName)
+			reconcileMachine(t, reconciler, testMachineName)
+			requireKept(t, k8sClient, &corev1.Pod{}, testMachineName)
+
+			// The later pod gets a node. A record that exists stays as it is.
+			bindPod(t, k8sClient, testMachineName, "host-node-a")
+			reconcileMachine(t, reconciler, testMachineName)
+			require.Equal(t, test.wantLastRecord, getInfraMachine(t, k8sClient, testMachineName).Status.FailureDomain)
+		})
+	}
+}
+
+// The provider writes the record one time. No later pod changes it, whatever
+// its node rule is, and a pod with no node or with no node rule gives none.
+func TestRecordFailureDomainWritesTheRecordOneTime(t *testing.T) {
+	podBuiltFor := func(failureDomain, node string) *corev1.Pod {
+		owner := newOwnerMachine()
+		owner.Spec.FailureDomain = failureDomain
+		return &corev1.Pod{Spec: corev1.PodSpec{
+			NodeName: node,
+			Affinity: podAffinity(newInfraMachine(testMachineName), owner, newInfraCluster()),
+		}}
+	}
+
+	tests := []struct {
+		name   string
+		record string
+		pod    *corev1.Pod
+		want   string
+	}{
+		{name: "no pod", pod: nil, want: ""},
+		{name: "a pod with no node", pod: podBuiltFor("host-3", ""), want: ""},
+		{name: "a pod with a node and no node rule", pod: podBuiltFor("", "host-node-a"), want: ""},
+		{name: "the first pod with a node", pod: podBuiltFor("host-3", "host-node-a"), want: "host-3"},
+		{name: "a later pod with the same node rule", record: "host-3", pod: podBuiltFor("host-3", "host-node-a"), want: "host-3"},
+		{name: "a later pod with another node rule", record: "host-3", pod: podBuiltFor("host-1", "host-node-b"), want: "host-3"},
+		{name: "a later pod with no node rule", record: "host-3", pod: podBuiltFor("", "host-node-b"), want: "host-3"},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			stored := newAllocatedInfraMachine(testMachineName, testFirstAddress)
+			stored.Status.FailureDomain = test.record
+			reconciler, k8sClient := newMachineReconcilerForTest(t, stored)
+			machine := getInfraMachine(t, k8sClient, testMachineName)
+
+			require.NoError(t, reconciler.recordFailureDomain(context.Background(), machine, test.pod, reconciler.logger))
+
+			require.Equal(t, test.want, machine.Status.FailureDomain)
+			after := getInfraMachine(t, k8sClient, testMachineName)
+			require.Equal(t, test.want, after.Status.FailureDomain)
+			if test.want == test.record {
+				// Nothing to record, so nothing is written.
+				require.Equal(t, machine.ResourceVersion, after.ResourceVersion)
+			}
+		})
+	}
 }
 
 func nodeTerm(key, value string) corev1.NodeSelectorTerm {
