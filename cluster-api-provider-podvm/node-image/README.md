@@ -81,10 +81,10 @@ BASE_IMAGE=cwe-capd-kindest-node:local IMAGE=registry.example.com/nvke/podvm-nod
   cluster-api-provider-podvm/node-image/build-image.sh
 ```
 
-The script compiles `podvm-bootstrap` with the Go toolchain of the host and
-runs one `docker build` with no network. Push the image to a registry of the
-host cluster, and name it in `spec.template.spec.image` of the
-`PodVMMachineTemplate`.
+The script compiles `podvm-bootstrap` and `wait-for-clock` with the Go
+toolchain of the host and runs one `docker build` with no network. Push the
+image to a registry of the host cluster, and name it in
+`spec.template.spec.image` of the `PodVMMachineTemplate`.
 
 ## What the image adds to the base image
 
@@ -92,6 +92,7 @@ host cluster, and name it in `spec.template.spec.image` of the
 |---|---|---|
 | `podvm-entrypoint` | The entry point. It mounts the two volumes, keeps node state on the `/var` volume, sets the kernel values that a node needs, checks the hostname, and starts the entry point of the base image | Contract |
 | `format-if-empty` | It makes ext4 on a volume device, and only when the device proves to be empty | Contract |
+| `clock/` | The program `wait-for-clock`. It waits until the clock of a machine with no RTC is synchronized | For a guest with no RTC |
 | `bootstrap/`, `units/podvm-bootstrap*.service` | The program `podvm-bootstrap` and its two units apply the bootstrap data | Contract |
 | `podvm-endpoint-ready` | The program of the readiness probe | Contract |
 | `units/zz-podvm-agent-flags.conf` | The flags of the node agent: no mlx5 rescan, and three flags of the control plane endpoint gate | Contract |
@@ -282,7 +283,8 @@ two changes for that. Neither is in a release of Kata Containers.
 ## What is not covered
 
 - No test runs the image in a pod. The checks are the image build, the unit
-  tests of `podvm-bootstrap` and the test of `format-if-empty`.
+  tests of `podvm-bootstrap` and of `wait-for-clock`, and the test of
+  `format-if-empty`.
 - No workflow builds or publishes the image.
 - The chart values for the Kata handler follow the chart of Kata Containers
   4.4.0. No test installs Kata with them.
