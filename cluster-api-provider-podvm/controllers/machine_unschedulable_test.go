@@ -559,6 +559,105 @@ func TestMachineReconcilerLeavesThePodWhenItDoesNotWaitInAnotherFailureDomain(t 
 	}
 }
 
+// A bound volume claim ties the node to the place of its volume. A pod with
+// the node rule of another failure domain could never start there. So the pod
+// of such a machine keeps its rule, and the report still names the failure
+// domain of the pod. The caller then sees no report for the failure domain
+// that the Machine names, and it does not move the node again.
+func TestMachineReconcilerLeavesAWaitingPodWhenAVolumeClaimIsBound(t *testing.T) {
+	const otherFailureDomain = "host-1"
+
+	tests := []struct {
+		name string
+		// boundClaim is the claim that names a volume. With "" no claim does.
+		boundClaim string
+		// notLookedAt leaves the pod as the provider made it: the scheduler
+		// has not looked at it. Otherwise the scheduler found no node for it.
+		notLookedAt bool
+		wantKept    bool
+		wantReason  string
+		wantMessage string
+	}{
+		{
+			name:       "the var claim is bound, and the pod has no place",
+			boundClaim: varClaimName(testMachineName),
+			wantKept:   true,
+			wantReason: infrav1.FailureDomainUnavailableReason,
+			wantMessage: `failure domain "host-3": Pod test-pods/test-cp-a1b2 cannot be scheduled: ` +
+				strings.TrimSuffix(testSchedulerText, ".") +
+				". The volume claim test-cp-a1b2-var of the machine is bound, " +
+				`so the pod stays in the failure domain "host-3" and does not follow the Machine to "host-1"`,
+		},
+		{
+			name:        "the etcd claim is bound, and the scheduler has not looked at the pod yet",
+			boundClaim:  etcdClaimName(testMachineName),
+			notLookedAt: true,
+			wantKept:    true,
+			wantReason:  infrav1.WaitingForPodReason,
+			wantMessage: "Pod test-pods/test-cp-a1b2 does not run yet" +
+				". The volume claim test-cp-a1b2-etcd of the machine is bound, " +
+				`so the pod stays in the failure domain "host-3" and does not follow the Machine to "host-1"`,
+		},
+		{
+			name:       "no claim is bound",
+			wantKept:   false,
+			wantReason: infrav1.WaitingForPodReason,
+			wantMessage: "Pod test-pods/test-cp-a1b2 is being deleted, a new pod follows: " +
+				`the pod was built for the failure domain "host-3", and the Machine names "host-1" now`,
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			reconciler, k8sClient := newMachineReconcilerInFailureDomain(t, testFailureDomain)
+			reconcileMachine(t, reconciler, testMachineName)
+			if !test.notLookedAt {
+				setPodScheduled(t, k8sClient, testMachineName, corev1.ConditionFalse, corev1.PodReasonUnschedulable, testSchedulerText)
+				reconcileMachine(t, reconciler, testMachineName)
+			}
+			if test.boundClaim != "" {
+				bindClaim(t, k8sClient, test.boundClaim)
+			}
+			markKept(t, k8sClient, &corev1.Pod{}, testMachineName)
+
+			setMachineFailureDomain(t, k8sClient, testMachineName, otherFailureDomain)
+			result := reconcileMachine(t, reconciler, testMachineName)
+
+			require.Equal(t, ctrl.Result{}, result)
+			machine := getInfraMachine(t, k8sClient, testMachineName)
+			condition := readyCondition(t, machine)
+			require.Equal(t, metav1.ConditionFalse, condition.Status)
+			require.Equal(t, test.wantReason, condition.Reason)
+			require.Equal(t, test.wantMessage, condition.Message)
+			// No report is about the failure domain that the Machine names.
+			require.NotContains(t, condition.Message, `failure domain "host-1"`)
+
+			if !test.wantKept {
+				requireGone(t, k8sClient, &corev1.Pod{}, testMachineName)
+				return
+			}
+			requireKept(t, k8sClient, &corev1.Pod{}, testMachineName)
+			require.Equal(t, testFailureDomain, podFailureDomain(getPod(t, k8sClient, testMachineName)))
+
+			// The state stays, and a second reconcile writes nothing.
+			reconcileMachine(t, reconciler, testMachineName)
+			requireKept(t, k8sClient, &corev1.Pod{}, testMachineName)
+			require.Equal(t, machine.ResourceVersion, getInfraMachine(t, k8sClient, testMachineName).ResourceVersion)
+		})
+	}
+}
+
+// bindClaim plays the part of the host cluster that bound a volume claim to a
+// volume.
+func bindClaim(t *testing.T, k8sClient client.Client, name string) {
+	t.Helper()
+	claim := &corev1.PersistentVolumeClaim{}
+	objectInPodNamespace(t, k8sClient, claim, name)
+	claim.Spec.VolumeName = "volume-of-" + name
+	claim.Status.Phase = corev1.ClaimBound
+	require.NoError(t, k8sClient.Update(context.Background(), claim))
+}
+
 // The scheduler can place the pod after the provider read it, and the cache of
 // the provider then shows the pod with no node. The API server refuses the
 // delete of a pod that changed, so the pod with a node stays. Until the cache
