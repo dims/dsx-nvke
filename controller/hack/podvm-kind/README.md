@@ -58,6 +58,7 @@ The commands show the device, a Docker version of 28 or more, a `buildx`
 version, and the last line, after a note of `wget` that it does not check TLS
 certificates. With no last line, a container does not reach the
 internet, and no step of this page works.
+[Known obstacles](#known-obstacles) names two causes.
 
 ## The addresses
 
@@ -474,6 +475,53 @@ things stay on the machine:
 - The folders `~/kata-kernel`, `~/.local/state/podvm-kind` and `/tmp/kata-out`.
   In the tree, the folder `controller/.local` and the file `podvm.kubeconfig`.
 - The site `podvm` in the settings of `nvkectl`, and its token cache.
+
+## Known obstacles
+
+- **A firewall that drops forwarded packets of a Docker bridge.** Then no
+  container reaches the internet. A kind node cannot install D-Bus or pull an
+  image, a node of the tenant cluster cannot pull, and the build containers of
+  Kata cannot download. This page has no way around it.
+- **A name server that a container cannot reach.** Docker gives a container
+  the name servers of the machine. If the name server of the machine answers
+  on one interface only, the check of the machine fails with `bad address`.
+  Give the Docker daemon a name server that a container reaches, with its
+  `dns` setting.
+- **A Docker with no `buildx`.** The build of the controller image and of the
+  provider image needs it. Install the `buildx` plugin of Docker. On Ubuntu
+  24.04 it is the package `docker-buildx`.
+- **A proxy.** Docker, the kind nodes and the nodes of the tenant cluster each
+  need the proxy settings. This page does not set them.
+- **`kind load docker-image` fails in section 5.** `install-capnico.sh` uses
+  `kind load` for the CAPNICo image, and section 3 says when that command
+  fails. The image `cluster-api-provider-nico:local` is then built and not
+  loaded. Load it with the loop of section 3, with that image name. Then run
+  the `install-capnico.sh` line of section 5 again with `KIND_BIN=true` in
+  front, so that the script skips its own load.
+- **The subnet `172.28.0.0/16` is in use.** `up.sh network` then fails. The
+  subnet is a constant of `up.sh`, of `metallb.yaml` and of the example
+  request.
+- **On arm64, the first start of a container after its end can fail.** After
+  a container ends, the guest needs a moment to give its block volumes back. A
+  start of the container in that moment fails with
+  `The file is already locked`. The kubelet starts the container again, and
+  that start passes. In five starts of a control plane node in the same pod,
+  one failed so and passed 13 s later. In one more start, in another run, the
+  first try passed, and the node was Ready 117 s after a reboot in the node.
+  No step of this page starts a container again in place. NVKE and the
+  provider make a new pod.
+- **Each volume is on the one disk of the machine.** A volume of this host
+  cluster is a loop device over a file, and each file is on one disk. In
+  three of four runs on amd64 calls of the API of the cluster failed during
+  an upgrade of the Kubernetes version: two calls in each of two runs, and
+  one call in one run. In the two runs with two calls the etcd member of a
+  node that served the API was slow for about 12 s to 15 s, and the
+  provisioner cleaned the volumes of a deleted node on the same kind worker
+  at that time. The times fit. In the second of these runs that member wrote
+  `slow fdatasync`, with 2.2 s for one sync. In the run with one call one
+  etcd member logged `apply request took too long` at that time. No log line
+  proves that the clean is the cause. No run on arm64 had a failed call
+  during the upgrade.
 
 ## What is not covered
 
