@@ -45,8 +45,8 @@ controller, of the node agent or of the simulator, with its own review.
 - Linux on amd64 or arm64 with `/dev/kvm`. In a virtual machine, nested
   virtualization must be on. This page is tested on amd64 and on arm64.
 - Docker 28 or newer with `buildx`, `kind`, `kubectl`, `helm` and `clusterctl`.
-- Go, a C compiler and `make`, for the builds. The node image README lists what
-  its kernel build needs more.
+- `git`, Go, a C compiler and `make`, for the builds. The node image README
+  lists what its kernel build needs more.
 - `python3`, `curl`, `jq`, and `tar` with `zstd`. The scripts and the commands
   of this page call them.
 - The versions that this repository is tested with: `make/tool-versions.mk`
@@ -101,6 +101,7 @@ Each input is public. No step needs an account or a secret.
 | What | Version | Where the version is |
 |---|---|---|
 | The source of Kata Containers and of the guest kernel | 4.4.0 and v6.18.62 | The node image README, "The guest kernel" |
+| The Kata tree with the agent changes | The branch `integration/control-plane-kata-pods` | Section 1 of this page |
 | The Rust toolchain and the packages of the guest image build | Those of the Kata tree | The Kata tree. The build runs in containers |
 | The SPIRE agent and the OVN-Kubernetes packages of the base image | Those of the script | `controller/hack/ci/prepare-capd-bundles.sh` |
 | The image `kindest/node` | v1.36.4 | `kind.yaml` |
@@ -141,10 +142,22 @@ The last command prints `2`. If not, the two option files were not in
 kernel build. Copy them and build again.
 
 `kata-containers.img` is a guest image whose Kata agent has the two changes.
-Build it in a Kata Containers 4.4.0 tree that has them, with the make target of
-Kata. `KATA_SRC` is the root of that tree. The build runs in containers and
-needs Docker. `USE_CACHE=no` makes it use this tree and not a published
-artifact.
+
+No release of Kata Containers has these changes.
+[The Kata agent](../../../cluster-api-provider-podvm/node-image/README.md#the-kata-agent)
+says what each change does. Until a release of Kata Containers has the
+changes, the branch `integration/control-plane-kata-pods` of
+`https://github.com/dims/kata-containers` is Kata Containers 4.4.0 with them.
+Clone that branch as `KATA_SRC`:
+
+```bash
+export KATA_SRC="${HOME}/kata-containers"
+git clone --branch integration/control-plane-kata-pods https://github.com/dims/kata-containers.git "${KATA_SRC}"
+```
+
+Build the image in that tree, with the make target of Kata. The build runs in
+containers and needs Docker. `USE_CACHE=no` makes it use this tree and not a
+published artifact.
 
 ```bash
 USE_CACHE=no make -C "${KATA_SRC}/tools/packaging/kata-deploy/local-build" rootfs-image-tarball
