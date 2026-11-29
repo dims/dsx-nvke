@@ -249,8 +249,9 @@ customRuntimes:
 ```
 
 `spec.runtimeClassName` of the `PodVMCluster` is then `kata-podvm`. The two
-file paths are examples. A custom runtime of this form is tested on amd64 and
-on arm64. The reasons for the settings:
+file paths are examples. A custom runtime of this form is tested on amd64, and
+on arm64 with one line more in its drop-in, which
+[Kata on arm64](#kata-on-arm64) has. The reasons for the settings:
 
 - **`overhead`.** The hypervisor runs in the cgroup of the pod, and its own
   memory counts there. The chart default for this runtime is 130Mi. With too
@@ -262,6 +263,87 @@ on arm64. The reasons for the settings:
   killed.
 - **`image`.** The guest image must have a Kata agent with the two changes
   below.
+
+### Kata on arm64
+
+On arm64 that release has Cloud Hypervisor and a Rust runtime that drives it,
+but not the whole path. Its kata-deploy image for arm64 holds both programs,
+and its installer knows the shim `clh-runtime-rs` there. The image has no
+`configuration-clh-runtime-rs.toml`, because the release build makes that file
+for amd64 only, and the chart lists the shim for amd64 only. So a host cluster
+on arm64 needs a kata-deploy image with that file, and `arm64` in
+`shims.clh-runtime-rs.supportedArches` of the chart values. The Makefile of the
+Rust runtime makes the file when `CLHCMD=cloud-hypervisor` is on its command
+line, and no value in the file depends on the architecture.
+
+The guest must boot with ACPI there. Kata gives a block volume to a guest as a
+disk that comes after the boot, and takes the disk away when the container
+ends. Cloud Hypervisor tells a guest about both through ACPI only, and a guest
+on arm64 boots with a device tree by default. With a device tree the guest
+gets no event for such a disk. A pod with a block volume then does not start,
+and the guest does not give a disk back, so a container with a block volume
+does not start again in the same pod. A node has two block volumes. Two kernel
+parameters turn ACPI on. They are one line more in the drop-in of the handler:
+
+```toml
+kernel_params = "cgroup_no_v1=all systemd.unified_cgroup_hierarchy=1 acpi=on acpi=nospcr"
+```
+
+- `acpi=on` makes the kernel take the ACPI tables and not the device tree.
+- `acpi=nospcr` keeps the kernel from the serial console that the ACPI tables
+  name. Kata gives the guest no serial console, and without the parameter no
+  guest starts.
+- The first two parameters are the value that the configuration of that
+  release has for `kernel_params`. A value in the drop-in takes the place of
+  that value, so the line names them again.
+
+ACPI has a cost. A guest with ACPI has no RTC there. Its clock starts months
+in the past, and the time service of the guest sets it some seconds after the
+boot. The container of a node starts before that. A node with a clock in the
+past refuses each certificate that is not valid yet for it, and it gives its
+own certificates a wrong date. So the entry point of this image waits for a
+right clock before it starts systemd. Its program `wait-for-clock` does not
+wait where the kernel has a start value for its clock. That is each machine
+on amd64, because the kernel reads the clock of the platform at its boot
+there, with or without an RTC device, and a machine on arm64 with an RTC
+device. A Kata guest on amd64 has no RTC device, its clock is right from the
+boot, and no time service ever marks that clock as synchronized, so a wait
+there would never end. With no start value the program waits until the kernel
+says that the clock is synchronized. After 60 s with no synchronized clock the
+entry point stops, and the node does not start with a wrong clock. In the test
+below no node reached that limit.
+
+One limit stays. After a container ends, the guest needs a moment to give its
+disks back. A start of the container in that moment fails with
+`The file is already locked`, and the kubelet starts the container again.
+
+The numbers are from one test on arm64, with one cluster of three control
+plane nodes and one worker:
+
+- The three nodes waited 6.3 s, 6.8 s and 28.6 s for the clock, and a new pod
+  for a lost one waited 31.1 s. A container that started again in the same
+  guest did not wait.
+- The container of a node ended and started again in the same pod five times,
+  on three nodes. Each time the guest and both volumes were the same, and the
+  node was Ready again. Four came back at the first try. One try came 68 ms
+  after the end of the container, failed with the error above, and the next
+  try passed 13 s later. The two other first tries that the kubelet made with
+  no wait of its own came 367 ms and 772 ms after the end, and passed.
+- The create and the delete of the cluster passed, and a new pod for a lost
+  one.
+
+More ran with ACPI on arm64, in one run on one machine: the builds of this
+page, a host cluster, and one cluster through its create, a new pod for a
+lost one, the replace of a node, a rollout to a new image, etcd encryption,
+an upgrade of the Kubernetes version, workers and its delete. In that run one
+control plane node started again in its pod after a reboot in the node. The
+pod was the same, the first start of the container passed, and the node was
+Ready 117 s after the reboot. One more run did each of these in one pass,
+with a rollout with a full failure domain before the delete.
+
+The image ran on arm64 with QEMU too, which that release has complete there.
+The base configuration is then `qemu-runtime-rs`, and the section of the
+drop-in is `[hypervisor.qemu]`, with the same three settings.
 
 ### The Kata agent
 
@@ -300,4 +382,5 @@ two changes for that. Neither is in a release of Kata Containers.
 - The join token of a node works one time. A node that is down for longer than
   the life of its SPIRE identity cannot get a new identity.
 - The entry point needs both volume devices, also for a worker.
-- Not tested: IPv6, and a runtime that is not Kata.
+- Not tested: IPv6, a hypervisor other than Cloud Hypervisor and QEMU, and a
+  runtime that is not Kata.
