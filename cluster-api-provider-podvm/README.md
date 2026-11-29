@@ -341,6 +341,14 @@ not bound, so the first row is the usual case, see
 node with immediate binding, and after an earlier pod of the machine had a
 node.
 
+One window is known and is not closed. The scheduler binds the volume claims
+of a pod just before it gives the pod its node. When the provider deletes the
+waiting pod in that moment, the claims are bound in the first failure domain,
+and the new pod has the node rule of the second. The new pod then cannot
+start, and the provider leaves it as it is, by the second row of the table.
+The way out is a new Machine. Delete the node, so that the NVKE controller
+makes a new node with new claims. The window is from the code, not tested.
+
 ### A pod with no place
 
 The scheduler of the host cluster can find no node for a pod, for example when
@@ -368,6 +376,12 @@ pod. The Machine can name another failure domain at that time: for a moment
 after a caller moved the Machine, and for a pod that stays, see
 [Placement](#placement). The caller then finds no report about the failure
 domain that the Machine names, and it does not move the node again.
+
+The provider does not look at the cause. Each pod that the scheduler cannot
+place gets `FailureDomainUnavailable` when the pod has the node rule of a
+failure domain, also when no host node at all can take the pod. A caller that
+moves the node then tries each other failure domain for nothing. This is from
+the code, not tested.
 
 The provider does not pick another failure domain. While the Machine names the
 failure domain of the pod, the provider leaves the pod to the scheduler. When
@@ -464,6 +478,44 @@ by the provider ID and then sets `status.nodeRef` of the Machine. From then on
 the controller does not call the new cluster for that machine. Each look has a
 limit of 5 seconds, because the controller reconciles one machine at a time.
 
+## Reasons of the Ready condition
+
+The `Ready` condition of a `PodVMCluster` has one of these reasons:
+
+| Reason | Status | Meaning |
+|---|---|---|
+| `SpecValid` | True | The spec passed each check. With a control plane Service, the Service has an address |
+| `PodNamespaceNotFound` | False | The namespace of `spec.podNamespace` does not exist. The provider does not make it |
+| `AddressRangeInvalid` | False | `spec.addressRange` is not usable. The message names the problem |
+| `AddressRangeOverlap` | False | `spec.addressRange` overlaps the range of an older `PodVMCluster`. The older cluster keeps its range |
+| `WaitingForOwnerCluster` | False | See [The control plane Service](#the-control-plane-service) |
+| `ControlPlaneServiceNameInvalid` | False | See [The control plane Service](#the-control-plane-service) |
+| `ControlPlaneServiceConflict` | False | See [The control plane Service](#the-control-plane-service) |
+| `WaitingForLoadBalancerAddress` | False | See [The control plane Service](#the-control-plane-service) |
+
+The `Ready` condition of a `PodVMMachine` has one of these reasons:
+
+| Reason | Status | Meaning |
+|---|---|---|
+| `WaitingForOwner` | False | Cluster API has not set the owner reference to the Machine yet |
+| `WaitingForCluster` | False | The `PodVMCluster` of the machine does not exist yet |
+| `WaitingForBootstrapData` | False | The owner Machine names no bootstrap data Secret yet |
+| `BootstrapDataNotFound` | False | The bootstrap data Secret of the owner Machine does not exist or has no value, and the pod namespace holds no copy of it |
+| `NoAddressAvailable` | False | Each address of the range of the cluster is in use |
+| `ResourceConflict` | False | An object with the name that the provider needs exists in the pod namespace and belongs to something else. The provider does not change it and does not delete it |
+| `CreateRejected` | False | The API server of the host cluster rejected the pod, a volume claim or the copy of the bootstrap Secret. See [When a machine is ready](#when-a-machine-is-ready) |
+| `WaitingForPod` | False | The pod is not made yet, the pod does not run yet, or the provider deletes the pod and a new pod follows |
+| `FailureDomainUnavailable` | False | The scheduler cannot place the pod, and the pod has the node rule of a failure domain. See [A pod with no place](#a-pod-with-no-place) |
+| `PodUnschedulable` | False | The scheduler cannot place the pod, and the pod has no node rule. See [A pod with no place](#a-pod-with-no-place) |
+| `WaitingForNodeAgent` | False | The pod runs, and the node agent in it does not answer yet |
+| `PodRunning` | True | The pod runs, and the node agent in it answers |
+| `NodeProviderIDConflict` | False | The Node of the new cluster has a provider ID that is not the one of the machine. See [How the Node gets its provider ID](#how-the-node-gets-its-provider-id) |
+| `Deleting` | False | The machine is being deleted, and the provider waits until the pod, the volume claims and the copy of the bootstrap Secret are gone |
+
+A machine that needs an address shows `PodNamespaceNotFound`,
+`AddressRangeInvalid` or `AddressRangeOverlap` too, when the spec of its
+`PodVMCluster` does not pass that check.
+
 ## What the provider does not do
 
 - It does not make the pod namespace, the RuntimeClass, the network attachment
@@ -493,6 +545,67 @@ limit of 5 seconds, because the controller reconciles one machine at a time.
   `PodVMMachineTemplate` can change, and the change reaches only machines that
   are made after it.
 - It does not build the node image. The image must meet the pod contract above.
+
+## Limits
+
+Each limit is read from the code and is not tested.
+
+- **A delete waits with no end when the host node of the pod is gone.** The
+  provider removes its finalizer when the pod is gone from the API of the host
+  cluster. A pod on a host node that does not answer stays in that API. So
+  the delete of the machine waits, and the delete of its cluster with it. The
+  wait is there for the address. A virtual machine that still runs must not
+  share its address with a new machine. So the delete needs an operator, who
+  makes sure that the virtual machine does not run and then removes the pod
+  from the API.
+- **The record of an address is only in the status.** `status.address` of a
+  `PodVMMachine` is the one record of its address. A restore of the objects
+  from a backup, and a move of the objects to another cluster, give each
+  object an empty status and a new UID. Each machine then takes a new address.
+  It also reports its own pod with the reason `ResourceConflict`, because the
+  pod carries the UID of the old object.
+- **A volume claim that is gone is made again, empty.** When the pod and a
+  volume claim of a machine are gone, the provider makes both again and
+  reports nothing, also for a machine that ran before. The node then starts
+  on an empty volume, with a join token that is used up.
+- **The message does not carry the state of the container.** A container that
+  starts again and again shows as `WaitingForNodeAgent`. A pod that cannot
+  pull its image shows as `WaitingForPod`. The cause needs a look at the pod.
+- **The provider does not read the paused mark.** It reads neither
+  `spec.paused` of the Cluster nor the paused annotation. It makes a lost pod
+  again on a paused cluster too.
+- **Names end at 63 characters.** The name of the Machine and the name of the
+  `PodVMMachine` are label values of the pod, of the volume claims and of the
+  copy of the bootstrap Secret. The name of the Machine is also the hostname
+  of the node. The API server of the host cluster rejects a longer name, and
+  the machine shows `CreateRejected`.
+
+## What is not covered
+
+The provider ran in test clusters on amd64 and on arm64. No run of the
+provider in the form of this page shows these:
+
+- A restart of the container `node` in place after a startup probe that
+  fails for 20 minutes, which is what the kubelet does then.
+- A reboot of a host node, and the loss of a host node.
+- The answer of the provider to a reboot request. No node that got a reboot
+  request in these runs was a pod of this provider.
+- The reason `CreateRejected` in a cluster.
+- A Machine that moves to another failure domain, but for one case. The
+  first row of the table in [Placement](#placement) ran in a cluster, for two
+  machines in one rollout on amd64 and for three in one rollout on arm64: a
+  pod with no node was deleted and made again for the new failure domain. On
+  amd64 each of the two machines got the record in `status.failureDomain`
+  when the new pod had its node. No other row of that table ran in a cluster,
+  and no second move of one machine. Their tests use a fake client, with no
+  scheduler, no volume and no Cluster API controller.
+
+One restart of the container `node` in place ran, on arm64 with a guest that
+boots with ACPI. The container of a control plane node ended after a reboot in
+the node. The kubelet started it again in the same pod, and the node was Ready
+117 s after the reboot. The README of the node image has the rest, in its part
+"Kata on arm64". Its path is
+`cluster-api-provider-podvm/node-image/README.md`.
 
 ## Use with the NVKE controller
 
