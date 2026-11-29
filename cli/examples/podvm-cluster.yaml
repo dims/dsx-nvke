@@ -27,7 +27,11 @@ enableCPNodeRecycling: true
 
 # The address of the control plane Service below. The provider makes that
 # Service, and MetalLB gives it this address.
-controlPlaneEndpoint: 172.28.255.220:6443
+controlPlaneEndpoint:
+  type: External
+  external:
+    host: 172.28.255.220
+    port: 6443
 
 network:
   podCIDR: 10.113.0.0/16
@@ -56,6 +60,8 @@ infra:
 controlPlaneConfig:
   desiredCount: 3
   maxSurge: 1
+  # The default reserves 16Gi for the system, which is more than the guest of
+  # a pod has. The kubelet does not start with it.
   systemReservedMemory: "512Mi"
   infra:
     machineTemplate:
