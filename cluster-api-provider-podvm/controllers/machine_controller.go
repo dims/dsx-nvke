@@ -394,7 +394,8 @@ func (r *MachineReconciler) allocateAddress(
 // The provider acts when the failure domain of a Machine changes for a
 // machine that is not provisioned. A pod of such a machine that has no node
 // yet is deleted and made again with the node rule of the new failure domain.
-// See podWaitsInAnotherFailureDomain.
+// See podWaitsInAnotherFailureDomain. A machine with a bound volume claim
+// keeps its pod, see boundClaim.
 func (r *MachineReconciler) reconcilePod(
 	ctx context.Context,
 	machine *infrav1.PodVMMachine,
@@ -454,6 +455,22 @@ func (r *MachineReconciler) reconcilePod(
 		// of a provisioned machine. Such a pod stays where it is, also when
 		// the Machine names another failure domain.
 		builtFor := podFailureDomain(pod)
+		boundClaim, err := r.boundClaim(ctx, machine)
+		if err != nil {
+			return nil, ctrl.Result{}, err
+		}
+		if boundClaim != "" {
+			// A bound claim ties the node to the place of its volume. A pod
+			// with the node rule of another failure domain could never start
+			// there, and the caller would move the node through each failure
+			// domain. So the pod keeps its rule, and the report names the
+			// failure domain of the pod. The caller then sees no report for
+			// the failure domain that the Machine names, and it stops.
+			problem := boundClaimProblem(pod, boundClaim, ownerMachine.Spec.FailureDomain)
+			logger.Info("Volume claim is bound, the pod does not follow the Machine to another failure domain",
+				"pod", pod.Name, "claim", boundClaim, "builtFor", builtFor, "failureDomain", ownerMachine.Spec.FailureDomain)
+			return nil, ctrl.Result{}, r.setNotReady(ctx, machine, problem.reason, problem.message)
+		}
 		deleted, err := r.deletePodWithNoNode(ctx, pod)
 		if err != nil {
 			return nil, ctrl.Result{}, err
