@@ -40,6 +40,19 @@ same set on one Linux machine, in a kind cluster, so that the
   cluster. The six volume places of 28 G are sparse files and held about 7 G.
   Each more node image takes 12 to 15 G in the four kind nodes.
 
+Check the machine before the first build:
+
+```bash
+ls -l /dev/kvm
+docker version --format '{{.Server.Version}}' && docker buildx version
+docker run --rm busybox:1.36 wget -q -O /dev/null https://github.com && echo "a container reaches the internet"
+```
+
+The commands show the device, a Docker version of 28 or more, a `buildx`
+version, and the last line, after a note of `wget` that it does not check TLS
+certificates. With no last line, a container does not reach the
+internet, and no step of this page works.
+
 ## The addresses
 
 `up.sh` makes a second Docker network, `podvm-nodenet`, for the node network.
