@@ -1753,9 +1753,9 @@ components:
           example: "api.tenant-a.example.internal"
           description: |
             A lowercase DNS name or an IPv4 address. A DNS name has at most 253
-            characters, no trailing dot and no wildcard. An IPv4 address must be
-            unicast, not loopback and not link-local, and outside the pod and
-            service CIDRs.
+            characters, at most 63 characters in each label, no trailing dot and
+            no wildcard. An IPv4 address must be unicast, not loopback and not
+            link-local, and outside the pod and service CIDRs.
         port:
           type: integer
           minimum: 1
