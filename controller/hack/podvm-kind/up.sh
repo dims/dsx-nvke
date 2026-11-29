@@ -28,6 +28,11 @@
 # Every step can run again. Nothing here survives a restart of the machine or
 # of a kind node: run the script again after one.
 #
+# With NKE_E2E_DOCKERHUB_MIRROR set to the host of a registry, as in the E2E
+# lanes, the node image of kind comes through that mirror, and containerd of
+# each kind node pulls the images of Docker Hub through it. A CI runner needs
+# that, because many runners share one address towards Docker Hub.
+#
 # The steps host and sim load kernel modules with modprobe, as root. Where the
 # machine refuses that, as a CI runner whose sudo has no CAP_SYS_MODULE does, a
 # privileged container of the Docker daemon loads them.
@@ -36,8 +41,8 @@ set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO="$(cd "${HERE}/../../.." && pwd)"
-# The helpers that the E2E lanes share: e2e_host_loads_openvswitch and
-# pull_with_retry.
+# The helpers that the E2E lanes share: e2e_host_loads_openvswitch,
+# pull_with_retry and kind_config_for_mirror.
 # shellcheck source=controller/hack/backend-e2e-lib.sh
 source "${REPO}/controller/hack/backend-e2e-lib.sh"
 
@@ -76,14 +81,18 @@ as_root() { if [[ "$(id -u)" -eq 0 ]]; then "$@"; else sudo "$@"; fi; }
 k() { kubectl --context "kind-${KIND_CLUSTER_NAME}" "$@"; }
 nodes() { kind get nodes --name "${KIND_CLUSTER_NAME}"; }
 workers() { nodes | grep -v -- '-control-plane$'; }
+# fetch URL FILE: a download with the retries of the workflows. To a file and
+# not to a pipe, because curl cannot take back what it wrote to a pipe.
+fetch() { curl -fsSL --retry 8 --retry-all-errors --retry-max-time 240 -o "$2" "$1"; }
 
-# The image of a kind node, as kind.yaml names it. It has the modprobe that a
-# privileged container needs to load a kernel module.
+# The image of a kind node, as kind.yaml names it, through the Docker Hub
+# mirror when one is set. It has the modprobe that a privileged container
+# needs to load a kernel module.
 node_image() {
   local image
   image="$(awk '$1 == "image:" && !seen++ {print $2}' "${HERE}/kind.yaml")"
   [[ -n "${image}" ]] || die "no node image in ${HERE}/kind.yaml"
-  printf '%s' "${image}"
+  printf '%s' "${NKE_E2E_DOCKERHUB_MIRROR:+${NKE_E2E_DOCKERHUB_MIRROR}/}${image}"
 }
 
 # load_modules MODULE...: a module that the kernel has stays as it is. modprobe
@@ -128,9 +137,35 @@ step_network() {
 }
 
 step_cluster() {
+  local image config="${STATE_DIR}/kind.yaml"
   log "kind cluster ${KIND_CLUSTER_NAME}"
-  kind get clusters 2>/dev/null | grep -Fxq "${KIND_CLUSTER_NAME}" \
-    || kind create cluster --name "${KIND_CLUSTER_NAME}" --config "${HERE}/kind.yaml"
+  if kind get clusters 2>/dev/null | grep -Fxq "${KIND_CLUSTER_NAME}"; then
+    return 0
+  fi
+  # kind pulls the node image one time and does not try again.
+  image="$(node_image)"
+  docker image inspect "${image}" >/dev/null 2>&1 || pull_with_retry "${image}" >&2
+  mkdir -p "${STATE_DIR}"
+  kind_config_for_mirror "${HERE}/kind.yaml" "${config}"
+  kind create cluster --name "${KIND_CLUSTER_NAME}" --config "${config}"
+}
+
+# With a Docker Hub mirror, containerd of a kind node pulls the images of
+# Docker Hub through it. configure_kind_dockerhub_mirror of backend-e2e-lib.sh
+# writes the same two files for the one node of its cluster, and this cluster
+# has four.
+node_dockerhub_mirror() {
+  local node="$1" mirror="${NKE_E2E_DOCKERHUB_MIRROR:-}" host
+  [[ -n "${mirror}" ]] || return 0
+  for host in docker.io registry-1.docker.io; do
+    docker exec "${node}" mkdir -p "/etc/containerd/certs.d/${host}"
+    printf '%s\n' \
+      "server = \"https://${mirror}\"" \
+      '' \
+      "[host.\"https://${mirror}\"]" \
+      '  capabilities = ["pull", "resolve"]' |
+      docker exec -i "${node}" cp /dev/stdin "/etc/containerd/certs.d/${host}/hosts.toml"
+  done
 }
 
 # node_setup runs in a kind node. A stock kind node lacks three things that a
@@ -143,7 +178,8 @@ node_setup() {
 set -eu
 command -v dbus-daemon >/dev/null || {
   export DEBIAN_FRONTEND=noninteractive
-  apt-get update -qq && apt-get install -y -qq --no-install-recommends dbus
+  apt-get update -qq -o Acquire::Retries=5
+  apt-get install -y -qq -o Acquire::Retries=5 --no-install-recommends dbus
 }
 systemctl start dbus.socket dbus.service
 i=0
@@ -171,11 +207,13 @@ step_nodes() {
   mkdir -p "${STATE_DIR}"
   if [[ ! -s "${plugins}" ]]; then
     log "downloading the CNI plugins ${CNI_PLUGINS_VERSION}"
-    curl -fsSL -o "${plugins}" \
-      "https://github.com/containernetworking/plugins/releases/download/${CNI_PLUGINS_VERSION}/cni-plugins-linux-$(go_arch)-${CNI_PLUGINS_VERSION}.tgz"
+    fetch "https://github.com/containernetworking/plugins/releases/download/${CNI_PLUGINS_VERSION}/cni-plugins-linux-$(go_arch)-${CNI_PLUGINS_VERSION}.tgz" \
+      "${plugins}.part"
+    mv "${plugins}.part" "${plugins}"
   fi
   for node in $(nodes); do
     log "${node}: D-Bus, loop device nodes, bridge ${NODE_BRIDGE}, CNI plugins"
+    node_dockerhub_mirror "${node}"
     docker exec "${node}" test -e "/sys/class/net/${NODE_IFNAME}" \
       || docker network connect --driver-opt "com.docker.network.endpoint.ifname=${NODE_IFNAME}" "${NODE_NETWORK}" "${node}"
     node_setup | docker exec -i "${node}" sh
@@ -192,10 +230,13 @@ go_arch() {
 }
 
 step_multus() {
+  local manifest="${STATE_DIR}/multus-daemonset-${MULTUS_VERSION}.yml"
   log "Multus ${MULTUS_VERSION}"
+  mkdir -p "${STATE_DIR}"
+  fetch "https://raw.githubusercontent.com/k8snetworkplumbingwg/multus-cni/${MULTUS_VERSION}/deployments/multus-daemonset.yml" \
+    "${manifest}"
   # The manifest of a release names the image by a moving tag.
-  curl -fsSL "https://raw.githubusercontent.com/k8snetworkplumbingwg/multus-cni/${MULTUS_VERSION}/deployments/multus-daemonset.yml" \
-    | sed "s#multus-cni:snapshot#multus-cni:${MULTUS_VERSION}#" | k apply -f -
+  sed "s#multus-cni:snapshot#multus-cni:${MULTUS_VERSION}#" "${manifest}" | k apply -f -
   k -n kube-system rollout status daemonset/kube-multus-ds --timeout=300s
   log "namespace ${POD_NAMESPACE} with the network attachment nodenet"
   k create namespace "${POD_NAMESPACE}" --dry-run=client -o yaml | k apply -f -
