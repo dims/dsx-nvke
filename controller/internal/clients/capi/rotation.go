@@ -15,13 +15,18 @@ import (
 	"github.com/dsx-ai-factory/nvke/controller/internal/db"
 )
 
-// TryAdvanceStuckMachine moves a NicoMachine-backed control-plane node off a
-// failure domain CAPNICo reports out of capacity, through deps.RotateFailureDomain.
-// Other infrastructure comes from a caller-supplied template, with no
+// TryAdvanceStuckMachine moves a control-plane node off a failure domain its
+// infrastructure provider reports out of capacity, through deps.RotateFailureDomain.
+// CAPNICo's report is read from the NicoMachine, any other provider's from the
+// Machine (isFailureDomainUnavailable). Nothing else is advanced: the
+// infrastructure comes from a caller-supplied template, with no
 // controller-pinned candidate list to rotate through.
 func (*Client) TryAdvanceStuckMachine(ctx context.Context, deps shared.MachineAdvanceDeps, node db.Node, _ db.NodeSet, _ db.NodePool, machine *clusterv1.Machine) (bool, error) {
 	if machine.Spec.InfrastructureRef.APIGroup != nicov1.GroupVersion.Group || machine.Spec.InfrastructureRef.Kind != "NicoMachine" {
-		return false, nil
+		if deps.RotateFailureDomain == nil {
+			return false, nil
+		}
+		return deps.RotateFailureDomain(ctx, node, machine, isFailureDomainUnavailable(machine))
 	}
 	return nico.RotateFailureDomain(ctx, deps, node, machine)
 }
