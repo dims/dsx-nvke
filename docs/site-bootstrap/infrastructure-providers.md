@@ -191,6 +191,22 @@ SPIRE needs the `dsx_imds` node attestor on both sides:
 
 The ordering rule above applies here too: the NVKE controller checks for the `LaunchLayerMachine` CRD once, at process start, and skips the LaunchLayer SPIFFE controller when it is absent. Install CAPLL before the controller, or restart the controller after it.
 
+## Pod VM
+
+`cluster-api-provider-podvm` runs the control plane nodes of a tenant cluster as pods of the cluster that runs Cluster API. Install Cluster API as in step 2, then install the provider as its [README](../../cluster-api-provider-podvm/README.md#install) describes. Each pod runs the [node image for pod machines](../../cluster-api-provider-podvm/node-image/README.md), and that page says what the image needs from the host cluster and from Kata Containers. A cluster request reaches it through the `infra` object, which carries a `PodVMCluster` and a `PodVMMachineTemplate`. The same request names the shared address of the API servers in `controlPlaneEndpoint`. That request field, and the other changes of the NVKE controller and of the node agent that such a cluster needs, are listed in the README under [What this provider needs from NVKE](../../cluster-api-provider-podvm/README.md#what-this-provider-needs-from-nvke).
+
+The management plane then has to accept `infra` requests and reach the provider's kinds. Set these chart values:
+
+| Value | Setting |
+|---|---|
+| `supportedInfraProviders` | Append `infra` to the existing value rather than replacing it. Without it the API rejects the request with 400 |
+| `capi.rbac.create` | `true`. It defaults to `false`, and the chart renders no CAPI or pod VM RBAC without it |
+| `capi.rbac.podvm` | `true`. It defaults to `false`. Grants the controller access to `podvmclusters`, `podvmmachines` and `podvmmachinetemplates`, and to their three CRDs by name |
+| `nodeAgent.spireAttestationMethod` | `joinToken`, which needs `spiffe.enabled` `true`. A pod has no TPM. The method applies to every provider's new nodes |
+| `env` | `NODE_REBOOT_SOFT_REBOOT_ENABLED` with the value `"false"`. The in-guest reboot that the controller tries first gives a pod no new boot ID, and with the default the controller waits up to 30 minutes for one before it asks the provider for a new pod |
+
+`controller/deploy/podvm-e2e` is a deploy path with these values, but for one. It sets `supportedInfraProviders` to `infra` alone and `controllers.nico.enabled` to `false`, because each worker pool of that path also comes through `infra`. It also sets `nvkeOIDCAuth.enabled` to `false`: the provider reads the kubeconfig Secret of a cluster, and with OIDC that kubeconfig needs the SPIRE exec-auth program, which the image of the provider does not have. [Kind host cluster for the pod VM provider](../../controller/hack/podvm-kind/README.md) brings up a host cluster on one machine and installs the path there.
+
 ## What This Page Does Not Cover
 
 - **The management plane (NVKE controller) install.** Separate step, and it must come after this one.
