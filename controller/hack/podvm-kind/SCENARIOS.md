@@ -444,3 +444,17 @@ docker ps --format '{{.Names}}'
   namespace `local-static-provisioner`.
 
 [Clean up](README.md#clean-up) of the README removes the host cluster.
+
+## What these scenarios do not show
+
+No public interface starts these yet, so no scenario has them:
+
+- **A forced certificate renewal.** `nvkectl` and the API have no call for it.
+  [Renew tenant Kubernetes leaf certificates](../../../docs/tenant-clusters/certificate-renewal.md)
+  starts a Temporal workflow from inside the management cluster.
+- **A rotation of the etcd encryption key.** The same. Only a Temporal
+  workflow starts it.
+- **A reboot through the API or `nvkectl`.** `nvkectl` has no command for it,
+  and the API has no call. Scenario 8 uses the label.
+- **A control plane that cannot open a connection to the workers.** That needs
+  a proxy between the two, and this folder has none.
