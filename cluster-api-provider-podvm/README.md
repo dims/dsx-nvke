@@ -969,15 +969,21 @@ The chart values that the NVKE controller needs for this provider are in
 infrastructure providers page: the `infra` provider, the rights for the three
 kinds, node attestation with a join token, and the reboot setting.
 
-Three behaviors on this page are not part of the provider. Each one is a change
-of the NVKE controller or of the node agent with its own review. In a build that
-does not have the change, the behavior is absent.
+### What this provider needs from NVKE
+
+The provider builds and passes its tests with no other change. A cluster of
+the NVKE controller with this provider needs five behaviors that are not part
+of the provider. Each one is a change of the NVKE controller or of the node
+agent with its own review. In a build that does not have the change, the
+behavior is absent.
 
 | Behavior | Needs | Without it |
 |---|---|---|
-| The cluster request takes `controlPlaneEndpoint` | An NVKE controller with that request field | The endpoint of a cluster is the address of its first control plane node, and the control plane Service is not used |
+| The cluster request takes `controlPlaneEndpoint` | An NVKE controller with the request field `controlPlaneEndpoint`, as an object with `type` and `external` | The endpoint of a cluster is the address of its first control plane node, and the control plane Service is not used |
 | The node agent writes the file of the control plane endpoint gate | A node agent with the control plane endpoint gate, and a node image that tells it the gate file | The readiness probe follows `/readyz` only, so a node leaves the Service when its API server stops and not before |
-| The NVKE controller gives up on a control plane node that waits with `FailureDomainUnavailable`, and makes a new node in another failure domain | An NVKE controller that reads this reason for a provider on the `infra` path | The NVKE controller shows the message, and the node waits |
+| The NVKE controller gives up on a control plane node that waits with `FailureDomainUnavailable`, and makes a new node in another failure domain | An NVKE controller with the signal of a full failure domain, which reads this reason for a provider on the `infra` path | The NVKE controller shows the message, and the node waits |
+| A control plane node joins after the first control plane node of the cluster is replaced or starts again | A node agent with the fix that builds the config of the kubeadm step `upload-certs` on each control plane node | kubeadm takes the address of the default route, which is on the first interface of a pod. The certificate of the API server does not have that address, so the step fails, and no node joins |
+| A control plane node joins after etcd encryption was turned on for a cluster that exists | A node agent with the fix that leaves the `kubeadm-config` ConfigMap as it is when etcd encryption is turned on | The kubelet of the new node refuses the pod of the API server, and the node does not join |
 
 ## Install
 
