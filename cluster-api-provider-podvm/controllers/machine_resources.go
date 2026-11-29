@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"strings"
 
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -254,10 +255,63 @@ func podFailureDomain(pod *corev1.Pod) string {
 //     "No failure domain" is a value here too: a pod with no node rule
 //     follows a Machine that now names a failure domain, and a pod with a
 //     rule follows a Machine that now names none.
+//
+// The caller checks a fourth thing with a read of the API server: no volume
+// claim of the machine is bound. See boundClaim.
 func podWaitsInAnotherFailureDomain(pod *corev1.Pod, machine *infrav1.PodVMMachine, ownerMachine *clusterv1.Machine) bool {
 	return pod.Spec.NodeName == "" &&
 		!ptr.Deref(machine.Status.Initialization.Provisioned, false) &&
 		podFailureDomain(pod) != ownerMachine.Spec.FailureDomain
+}
+
+// boundClaim returns the name of a volume claim of the machine that is bound
+// to a volume, or "" when neither of the two is.
+//
+// A waiting pod follows the Machine to another failure domain only when no
+// claim is bound. A volume can stay on one host node, and the node of the
+// machine can then run only there. With binding at the first use the claims
+// of a pod that never had a node are not bound.
+//
+// A claim counts as bound from the moment it names a volume. The provider
+// keeps no cache of the claims, so this reads them from the API server.
+func (r *MachineReconciler) boundClaim(ctx context.Context, machine *infrav1.PodVMMachine) (string, error) {
+	for _, name := range []string{varClaimName(machine.Status.PodName), etcdClaimName(machine.Status.PodName)} {
+		key := client.ObjectKey{Namespace: machine.Status.PodNamespace, Name: name}
+		claim := &corev1.PersistentVolumeClaim{}
+		if err := r.apiReader.Get(ctx, key, claim); err != nil {
+			if apierrors.IsNotFound(err) {
+				continue
+			}
+			return "", fmt.Errorf("failed to get PersistentVolumeClaim %s: %w", key, err)
+		}
+		if claim.Spec.VolumeName != "" {
+			return name, nil
+		}
+	}
+	return "", nil
+}
+
+// boundClaimProblem returns what the Ready condition says about a pod that
+// waits for a node and does not follow the Machine to another failure domain,
+// because a volume claim of the machine is bound.
+//
+// The reason and the start of the message are the ones of the pod as it is,
+// so a report still names only the failure domain of the pod. The end of the
+// message says why the pod stays. It names the failure domain of the Machine
+// with no "failure domain" in front of it, so that no caller reads it as a
+// report about that failure domain.
+func boundClaimProblem(pod *corev1.Pod, claim, namedByMachine string) *machineProblem {
+	problem := unschedulableProblem(pod)
+	if problem == nil {
+		problem = &machineProblem{
+			reason:  infrav1.WaitingForPodReason,
+			message: fmt.Sprintf("Pod %s/%s does not run yet", pod.Namespace, pod.Name),
+		}
+	}
+	problem.message = fmt.Sprintf(
+		"%s. The volume claim %s of the machine is bound, so the pod stays in the failure domain %q and does not follow the Machine to %q",
+		strings.TrimSuffix(problem.message, "."), claim, podFailureDomain(pod), namedByMachine)
+	return problem
 }
 
 // unschedulableProblem returns what the Ready condition says about a pod that
