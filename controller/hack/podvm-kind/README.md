@@ -18,6 +18,12 @@ same set on one Linux machine, in a kind cluster, so that the
 | `metallb.yaml` | The address pool of the control plane Service |
 | `local-static-provisioner-values.yaml` | Values for the local static provisioner: the storage class `podvm-block` |
 
+This page is for the defaults of `up.sh`. The script reads more variables than
+this page names, and its first lines have each of them. The page has the names
+`podvm` and `kind-podvm` as fixed text, and `kata-deploy-values-arm64.yaml` has
+the tag `4.4.0` as fixed text. A run with another cluster name or another
+version of Kata must change those too.
+
 ## What the machine needs
 
 - Linux on amd64 or arm64 with `/dev/kvm`. In a virtual machine, nested
