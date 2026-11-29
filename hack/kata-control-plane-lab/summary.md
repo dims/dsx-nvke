@@ -1,6 +1,6 @@
 # Summary of the lab that ran NVKE control plane nodes as Kata pods
 
-The summary has the date 2026-11-27. The state of the branches and of the runs in it is of 2026-11-29 at 16:37.
+The summary has the date 2026-11-27. The state of the branches and of the runs in it is of 2026-11-29 at 16:37. `index.md`, in the notes, lists each page.
 
 ## Conclusion
 
