@@ -515,6 +515,10 @@ things stay on the machine:
   on one interface only, the check of the machine fails with `bad address`.
   Give the Docker daemon a name server that a container reaches, with its
   `dns` setting.
+- **A Docker with no `buildx`.** The build of the controller image and of the
+  provider image needs it. Install the `buildx` plugin of Docker.
+- **A proxy.** Docker, the kind nodes and the nodes of the tenant cluster each
+  need the proxy settings. This page does not set them.
 - **`kind load docker-image` fails in section 5.** `install-capnico.sh` uses
   `kind load` for the CAPNICo image, and section 3 says when that command
   fails. The image `cluster-api-provider-nico:local` is then built and not
