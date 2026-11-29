@@ -988,6 +988,30 @@ objects with the placeholder image
 the image store of the node, for example in a local test cluster that loads the
 image.
 
+## Find the cause of a fault
+
+For a machine that is not ready, read the reason and the message of its
+`Ready` condition first, see
+[Reasons of the Ready condition](#reasons-of-the-ready-condition). The table
+below has faults that show in another way. Each one was seen in a test
+cluster.
+
+| Symptom | Cause | What to do |
+|---|---|---|
+| No control plane pod gets ready, and `kubectl exec` into a pod fails | The Kata agent of the guest image cannot run a program in a container in which systemd runs. The readiness probe is such a call | Use a guest image with a Kata agent that has the change for it, see [What the host cluster needs](#what-the-host-cluster-needs) |
+| The delete of a pod takes much longer than the grace period of 20 seconds | The Kata agent of the guest image cannot kill a container in which systemd runs. The pod ends when the runtime gives up | Use a guest image with a Kata agent that has the change for it |
+| The hypervisor of a pod is killed at a write burst in the guest | The hypervisor runs in the cgroup of the pod. Without direct I/O it writes a block volume through the page cache of the host node, and those pages count in that cgroup | Set `block_device_cache_direct = true` in the Kata configuration of the handler |
+| The hypervisor of a pod is killed when the guest uses all of its memory | The memory overhead of the RuntimeClass is too small for the hypervisor | Give the RuntimeClass more memory overhead |
+| The kubelet of a node does not start | The NVKE controller reserves more memory for the system and for Kubernetes than the guest has | Set `systemReservedMemory` in the request, see [Use with the NVKE controller](#use-with-the-nvke-controller) |
+| `ss -K` in a node ends with the exit code 0 and closes nothing | The guest kernel has no socket diagnostics with the destroy operation. The node agent then counts a connection as closed that is still open | Build the guest kernel with `INET_DIAG`, `INET_TCP_DIAG` and `INET_DIAG_DESTROY` |
+| A cluster is provisioned, each node is Ready, and pods on two nodes do not reach each other | The NVKE controller does not check the pod network between the nodes. The guest kernel has no Open vSwitch or no Geneve, or the node network does not connect the nodes with no address translation | Send a call from a pod on one node to a pod on another node after each create. Then check the guest kernel and [The node network](#the-node-network) |
+| A reboot request takes about 30 minutes | The NVKE controller tries a reboot in the guest first. That is a restart of the container in place, so the virtual machine stays and the boot ID does not change | Turn that reboot off, see [What the NVKE controller needs](#what-the-nvke-controller-needs) |
+
+The README of the node image has the causes on the Kata side and the settings
+of the handler and of the RuntimeClass. Its path is
+`cluster-api-provider-podvm/node-image/README.md`, in a tree that has the node
+image.
+
 ## Regenerating
 
 The module pins `controller-gen`. Generate the deepcopy implementations, CRDs,
