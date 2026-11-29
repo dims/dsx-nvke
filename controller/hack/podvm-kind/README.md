@@ -57,10 +57,16 @@ controller, of the node agent or of the simulator, with its own review.
   package and pulls images, and a node of the tenant cluster pulls images.
 - About 18 Gi of memory for a cluster of three control plane nodes of 6 Gi and
   one worker, with the host cluster and the management plane. A rollout adds a
-  fourth control plane node, and with three workers the first run used 25 Gi.
-- About 85 G of disk for the builds, the images in the kind nodes and one
+  fourth control plane node, and a run with three workers used 25 Gi.
+- 87 to 92 G of disk for the builds, the images in the kind nodes and one
   cluster. The six volume places of 28 G are sparse files and held about 7 G.
-  Each more node image takes 12 to 15 G in the four kind nodes.
+  Each more node image takes 14 to 16 G in the four kind nodes. A run with a
+  second node image and three workers used 118 to 121 G at its fullest.
+- A machine of the size that ran. This page ran on one virtual machine on
+  amd64 with 64 CPUs and 251 Gi of memory, and on one machine on arm64. The
+  memory numbers above are from amd64, which used more. Each disk number is
+  the range of one run on amd64 and one run on arm64. A smaller machine never
+  ran.
 
 Check the machine before the first build:
 
