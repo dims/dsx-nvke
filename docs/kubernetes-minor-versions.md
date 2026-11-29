@@ -15,6 +15,7 @@ order of the changes for a new minor version.
 | Node agent (`agent/`) | The kubeadm samples in `samples/kubeadm-deploy/`, which use the supported version |
 | CLI (`cli/`) | The generated site spec default in `internal/bootstrap/sitespec/template.yaml`, and `examples/` |
 | Deploy and management engine | `deploy/examples/local-site/` and `management-engine/config/dev/` |
+| Pod VM provider (`cluster-api-provider-podvm/`) | The example values in `config/samples/` and in `README.md`: the version of the sample request and the tag of the node image |
 | Release (`release/`) | The release qualification streams in `policy.yaml` |
 | Docs (`docs/`) | [Supported platforms and versions](overview/supported-platforms.md) and [Prepare nodes](operate/prepare-nodes.md) |
 | NVIDIA Kubernetes Recipes (NVKR) | The node image build in [`dsx-ai-factory/nvkr`](https://github.com/dsx-ai-factory/nvkr), from an NVKE release |
