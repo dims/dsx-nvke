@@ -536,5 +536,14 @@ two changes for that. Neither is in a release of Kata Containers.
 - The join token of a node works one time. A node that is down for longer than
   the life of its SPIRE identity cannot get a new identity.
 - The entry point needs both volume devices, also for a worker.
+- A worker on real hardware has a risk from the OVN gateway settings. One
+  node installs the OVN chart for the cluster, so each node gets the same
+  gateway settings. A node of this image keeps `NKE_OVS_DATAPATH_TYPE=system`
+  of the base image. Its node agent then installs OVN with the values of a
+  container node: the gateway interface `br-ex` with no uplink, the local
+  gateway mode, and no pod host port. A machine with the reference image has no
+  bridge `br-ex`, because its node agent names the bridge after the interface
+  of the default route. So OVN can fail on such a worker when the control plane
+  runs in pods. This is from the code, not tested.
 - Not tested: IPv6, a hypervisor other than Cloud Hypervisor and QEMU, and a
   runtime that is not Kata.
