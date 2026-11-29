@@ -177,3 +177,105 @@ The last command runs until Ctrl-C.
   stays Pending.
   [A lost pod and a reboot](../../../cluster-api-provider-podvm/README.md#a-lost-pod-and-a-reboot)
   says what the provider does.
+
+## Scenario 4, replace a control plane node
+
+NVKE replaces one control plane node after a delete of that node through the
+API. `nvkectl` has no node command, so the delete is a direct call. The oldest
+control plane node is the first line of
+`kc get nodes --sort-by=.metadata.creationTimestamp`, and `nodes` has its ID.
+
+```bash
+nvkectl patch cluster podvm-example --patch 'controlPlaneConfig: {desiredCount: 4}'
+nodes                                        # wait for four control plane nodes with True
+curl -X DELETE -H "Authorization: Bearer $TOKEN" "$API/api/nodes/<ID of the oldest control plane node>"
+nodes                                        # wait: the old node is gone, a new one has True
+nvkectl patch cluster podvm-example --patch 'controlPlaneConfig: {desiredCount: 3}'
+```
+
+The scenario goes to four nodes first, because NVKE refuses the delete of a
+control plane node while only three are joined. The `DELETE` call prints
+nothing, and NVKE answers 202.
+
+- **See.** After the `DELETE` a new control plane node joins, and NVKE does it
+  alone. At the end `kc get nodes` shows three control plane nodes that are
+  Ready. Some minutes later `kh get pv` shows no volume with the status
+  `Released`.
+- **If not.** For a node that does not join, read
+  `kh -n nvke-controller logs deployment/nvke-controller`.
+  [Replace one node](../../../cluster-api-provider-podvm/README.md#replace-one-node)
+  has the rules of this request.
+
+## Scenario 5, roll the control plane to a new image
+
+NVKE replaces each control plane node when the machine template names another
+node image, and the API of the cluster answers during the whole rollout. The
+new image here is the same image with a second tag.
+
+```bash
+docker tag podvm-node:local podvm-node:local-b && load podvm-node:local-b
+template podvm-node:local-b | nvkectl patch cluster podvm-example --patch-file -
+```
+
+In a second shell, call the API of the cluster each second until the rollout
+ends:
+
+```bash
+while sleep 1; do kc get --raw /readyz --request-timeout=3s >/dev/null && echo ok || echo FAIL; done
+```
+
+- **See.** NVKE replaces the three control plane nodes one after the other.
+  `kh -n podvm-clusters get pods -o jsonpath='{.items[*].spec.containers[0].image}'`
+  shows the new tag three times. The loop prints no `FAIL`. The status of the
+  cluster is `Provisioned` for about the first one to two and a half minutes
+  after the patch, and `Recycling` from then to the end of the rollout.
+- **If not.**
+  `kh get podvmmachines --all-namespaces -o custom-columns='NAME:.metadata.name,POD:.status.podName,REASON:.status.conditions[?(@.type=="Ready")].reason'`
+  shows the reason of the provider for each machine.
+  [Roll to a new image](../../../cluster-api-provider-podvm/README.md#roll-to-a-new-image)
+  has the rules of this request.
+
+## Scenario 6, turn etcd encryption on
+
+NVKE turns etcd encryption on for a cluster whose control plane nodes are
+pods, and a control plane node still joins after that.
+
+```bash
+nvkectl patch cluster podvm-example --patch 'enableEtcdEncryption: true'
+nvkectl get clusters podvm-example
+nvkectl get clusters podvm-example -o yaml | grep etcdEncrypted
+```
+
+When the status is `Provisioned` again, roll the control plane with the patch
+of scenario 5 and the tag `podvm-node:local`:
+
+```bash
+template podvm-node:local | nvkectl patch cluster podvm-example --patch-file -
+```
+
+To see that a new Secret is stored encrypted, read it from etcd after the
+rollout has ended:
+
+```bash
+kc create secret generic enc-check --from-literal=k=v
+N=$(kc get nodes -l node-role.kubernetes.io/control-plane -o name | head -n 1 | sed 's#node/##')
+kc -n kube-system exec etcd-$N -- etcdctl --endpoints=https://127.0.0.1:2379 \
+  --cacert=/etc/kubernetes/pki/etcd/ca.crt --cert=/etc/kubernetes/pki/etcd/server.crt --key=/etc/kubernetes/pki/etcd/server.key \
+  get /registry/secrets/default/enc-check --print-value-only | head -c 21; echo
+```
+
+- **See.** The status goes to `Updating` and back to `Provisioned`. Then
+  `etcdEncrypted` is `true`, and each node is Ready. The rollout after it ends
+  with three new control plane nodes. The last block prints
+  `k8s:enc:secretbox:v1:`, and
+  `kc get secret enc-check -o jsonpath='{.data.k}' | base64 -d` still prints
+  `v`.
+- **If not.** If the status stays `Updating` for more than 10 minutes, search
+  the log of the controller.
+  `kh -n nvke-controller logs deployment/nvke-controller --since=5m | grep 'Activity error'`
+  shows the reason. A line `node agent version "<commit>" on control-plane node
+  <name> is older than required version 0.1.26` means that the tree had no
+  version tag at the build of the base image. The status then goes to
+  `UpdateFailed` after 30 minutes, and `etcdEncrypted` stays `false`.
+  [The base image](../../../cluster-api-provider-podvm/node-image/README.md#the-base-image)
+  says how to check the version in the image.
