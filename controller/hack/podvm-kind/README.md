@@ -24,6 +24,22 @@ this page names, and its first lines have each of them. The page has the names
 the tag `4.4.0` as fixed text. A run with another cluster name or another
 version of Kata must change those too.
 
+## What this folder needs from NVKE
+
+This folder and the two examples under `cli/examples` need
+`cluster-api-provider-podvm` and its node image in the tree. A run of this
+page also needs each change below. Each one is a change of the NVKE
+controller, of the node agent or of the simulator, with its own review.
+
+| Need | Without it |
+|---|---|
+| The request field `controlPlaneEndpoint` of the cluster request | `nvkectl` refuses `cli/examples/podvm-cluster.yaml`, because it takes no field that the request type does not have. The test that decodes the examples fails for that file |
+| The control plane endpoint gate of the node agent. The agent takes a node out of the control plane Service before it restarts the API server or etcd on the node | A node leaves the Service when its API server stops and not before. A call of the API of the cluster can then fail during a rollout or an upgrade |
+| The move of a pending control plane node. The NVKE controller moves a control plane node that waits with `FailureDomainUnavailable` to another failure domain, and keeps its Machine | The node waits where it is, and a rollout that needs a full kind worker does not end |
+| A fix of the node agent. It builds the configuration for the upload of the certificates on each control plane node | No control plane node joins after the first node is gone, because the node address of a pod is on its second interface |
+| A fix of the node agent. It does not write `kubeadm-config` when etcd encryption is turned on | No control plane node joins after etcd encryption is turned on |
+| A fix of the simulator. It waits for systemd in the container of a worker before it runs the start commands of the worker | A worker of the simulator can fail at its start |
+
 ## What the machine needs
 
 - Linux on amd64 or arm64 with `/dev/kvm`. In a virtual machine, nested
@@ -352,6 +368,11 @@ nvkectl create cluster -f cli/examples/podvm-cluster.yaml
 
 `API_PORT` is the local port of the port forward. Take another free port when
 something on the machine already listens on 8080.
+
+The request of the example has the field `controlPlaneEndpoint`, with the
+address of the control plane Service.
+[What this folder needs from NVKE](#what-this-folder-needs-from-nvke) says what
+happens with an NVKE tree that does not have the field.
 
 `nvkectl` gets its own token. A direct call of the API needs a token in its
 `Authorization` header:
