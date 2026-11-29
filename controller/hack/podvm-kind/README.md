@@ -84,6 +84,38 @@ tar --zstd -xf "${KATA_SRC}/tools/packaging/kata-deploy/local-build/build/kata-s
 cp -L /tmp/kata-out/opt/kata/share/kata-containers/kata-containers.img "${KATA_GUEST_DIR}/kata-containers.img"
 ```
 
+On arm64 the host cluster needs one more build. Kata Containers 4.4.0 has
+Cloud Hypervisor and a Rust runtime that drives it on arm64 too: its
+kata-deploy image for arm64 holds both, and its installer knows the shim
+`clh-runtime-rs` there. What it does not have is the configuration file
+`configuration-clh-runtime-rs.toml`, which its release build makes for amd64
+only, and its chart lists that shim for amd64 only. `kata-deploy-image.sh`
+makes the file from the same tree, with the Makefile of the Rust runtime, and
+builds `podvm-kata-deploy:4.4.0`: the kata-deploy image of Kata with that one
+file more. It compiles nothing. From the repository root:
+
+```bash
+KATA_SRC="${KATA_SRC}" controller/hack/podvm-kind/kata-deploy-image.sh
+```
+
+`up.sh` loads that image into the kind nodes, and
+`kata-deploy-values-arm64.yaml` gives the chart its name and lets the shim
+count for arm64. On amd64 the script does nothing, and the chart takes the
+image of Kata. The script, the image and that values file can go when a Kata
+release has the configuration for arm64.
+
+On arm64 the Kata agent of that tree needs a third change, for a block volume.
+Kata gives a block volume to a guest as a disk that comes after the boot. A
+Cloud Hypervisor guest on arm64 boots with a device tree and gets no event for
+such a disk, and the agent of Kata 4.4.0 looks for it under the PCI root that
+QEMU has. So the agent must look at the PCI bus again and know the PCI root of
+Cloud Hypervisor. Without that change a pod with a block volume does not start
+on arm64, and a control plane node has two.
+
+Two things that a run on arm64 showed: a block volume is a virtio block disk
+in the guest, as on amd64, and Cloud Hypervisor keeps the memory of a guest in
+a memory file of its own process, so a kind node needs no larger `/dev/shm`.
+
 ## 2. Build the images and nvkectl
 
 [The node image README](../../../cluster-api-provider-podvm/node-image/README.md#build)
