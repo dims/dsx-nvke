@@ -188,6 +188,98 @@ func nodeAgentAnswers(pod *corev1.Pod) bool {
 	return false
 }
 
+// podUnschedulable reports whether the scheduler of the host cluster looked
+// for a node for the pod and found none. It also returns the text of the
+// scheduler.
+//
+// The scheduler writes the condition PodScheduled with the status False and
+// the reason Unschedulable after an attempt that found no node. A pod that
+// the scheduler has not looked at has no such condition. A pod with a node
+// has it with the status True. Another reason, for example SchedulerError,
+// is a failure of the scheduler and says nothing about room.
+func podUnschedulable(pod *corev1.Pod) (string, bool) {
+	for i := range pod.Status.Conditions {
+		condition := &pod.Status.Conditions[i]
+		if condition.Type == corev1.PodScheduled {
+			return condition.Message,
+				condition.Status == corev1.ConditionFalse && condition.Reason == corev1.PodReasonUnschedulable
+		}
+	}
+	return "", false
+}
+
+// podFailureDomain returns the failure domain that a pod was built for, or ""
+// for a pod with no required node rule.
+//
+// It reads the rule that podAffinity wrote. That rule always has one term with
+// the host name label, and the one value of that term is the failure domain.
+// Kubernetes does not let the node rule of a pod change, so the value is the
+// failure domain in which the scheduler tries the pod. The provider keeps no
+// second record of it. A second record could differ from the rule, and a pod
+// of an earlier version of the provider would have none.
+func podFailureDomain(pod *corev1.Pod) string {
+	if pod.Spec.Affinity == nil || pod.Spec.Affinity.NodeAffinity == nil {
+		return ""
+	}
+	required := pod.Spec.Affinity.NodeAffinity.RequiredDuringSchedulingIgnoredDuringExecution
+	if required == nil {
+		return ""
+	}
+	for i := range required.NodeSelectorTerms {
+		for j := range required.NodeSelectorTerms[i].MatchExpressions {
+			requirement := &required.NodeSelectorTerms[i].MatchExpressions[j]
+			if requirement.Key == infrav1.HostNameLabelKey && requirement.Operator == corev1.NodeSelectorOpIn &&
+				len(requirement.Values) == 1 {
+				return requirement.Values[0]
+			}
+		}
+	}
+	return ""
+}
+
+// unschedulableProblem returns what the Ready condition says about a pod that
+// the scheduler cannot place, or nil for a pod that has a node or that the
+// scheduler has not looked at.
+//
+// The failure domain of the Machine is a required node rule of the pod. So
+// when the pod has that rule, a pod with no node means that this failure
+// domain has no room for the machine, and the reason says so. The NVKE
+// controller reads that reason and can place the node in another failure
+// domain. With no failure domain every node of the host cluster was a
+// candidate, and the reason is the general one.
+//
+// The name of the failure domain comes from the pod and not from the Machine.
+// A caller can give the Machine another failure domain while the pod still
+// has the rule of the first one. The scheduler never tried the pod in the new
+// failure domain, so a report that names it would be false, and the caller
+// would move the node again for no reason.
+//
+// The message of the reason FailureDomainUnavailable starts with
+// failure domain "<name>": and that start is a contract. A caller that moves
+// a Machine to another failure domain matches it with the failure domain that
+// the Machine names, in the same form for each provider.
+func unschedulableProblem(pod *corev1.Pod) *machineProblem {
+	schedulerText, unschedulable := podUnschedulable(pod)
+	if !unschedulable {
+		return nil
+	}
+	if schedulerText == "" {
+		schedulerText = "the scheduler gave no message"
+	}
+
+	if failureDomain := podFailureDomain(pod); failureDomain != "" {
+		return &machineProblem{
+			reason: infrav1.FailureDomainUnavailableReason,
+			message: fmt.Sprintf("failure domain %q: Pod %s/%s cannot be scheduled: %s",
+				failureDomain, pod.Namespace, pod.Name, schedulerText),
+		}
+	}
+	return &machineProblem{
+		reason:  infrav1.PodUnschedulableReason,
+		message: fmt.Sprintf("Pod %s/%s cannot be scheduled: %s", pod.Namespace, pod.Name, schedulerText),
+	}
+}
+
 // deletePod deletes exactly the pod that the caller saw. The UID guards
 // against a pod with the same name that was made in the meantime.
 func (r *MachineReconciler) deletePod(ctx context.Context, pod *corev1.Pod) error {
@@ -549,6 +641,10 @@ func machineResourceList(resources infrav1.PodVMResources) corev1.ResourceList {
 // when the cluster published its host nodes as failure domains. The rule
 // accepts both, so it does not depend on which of the two the cluster
 // published at the time.
+//
+// The term with the host name label is in each form of the rule, and
+// podFailureDomain reads the failure domain of a pod from it. Keep the two in
+// step.
 //
 // The pods of one cluster prefer different host nodes. The rule is a
 // preference: a strict rule would keep the extra pod of a rollout from
