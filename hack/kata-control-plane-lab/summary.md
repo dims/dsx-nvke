@@ -1,6 +1,6 @@
 # Summary of the lab that ran NVKE control plane nodes as Kata pods
 
-The summary has the date 2026-11-27. The state of the branches and of the runs in it is of 2026-11-29 at 13:51.
+The summary has the date 2026-11-27. The state of the branches and of the runs in it is of 2026-11-29 at 14:20.
 
 ## Conclusion
 
@@ -112,6 +112,8 @@ State on 2026-11-29 at 13:14: The fresh reader test on arm64 is through, and its
 State on 2026-11-29 at 13:47: At 13:47 on 2026-11-29 the 8 commits of branch 5 got the signature of Davanum, by his word of 13:45 ("i have the gpg agent running, try signing please"). The tip is [`cecfe02ec`](https://github.com/dims/dsx-nvke/commit/cecfe02ec79e42779f5961c7310875915af57ac0), with the same tree and the same patch IDs as [`f92b9911c`](https://github.com/dims/dsx-nvke/commit/f92b9911c1e78493100bc64acc188ea5c0a8a066): only the signature, the identity lines and the dates changed. What is left for him on that branch is the title and the body of [pull request 2515](https://github.com/dsx-ai-factory/nvke/pull/2515). The docs change for the gaps of the arm64 reader is done on work branches and is not on the fork. It goes there after the amd64 reader is through, and no public tip changed by it.
 
 State on 2026-11-29 at 13:50: Since 13:50 on 2026-11-29 the single branch is `ca8547b60`, with docs fixes for ten of the eleven gaps that the fresh reader on arm64 found. The change is markdown only, in five files, and one command block changed: the last line of the block of scenario 9 in the scenarios page is now the command with `custom-columns` that prints the reason of each machine. The provider branch, the node image branch, the deploy path branch and the scenarios branch and the integration branch did not move. They follow after the amd64 reader is through, with its findings. So for that time the single branch is ahead of them by this docs change.
+
+State on 2026-11-29 at 14:18: At 14:18 on 2026-11-29 three actions on GitHub were done, by the word of Davanum of 14:01 ("please go ahead and do these for me"), in his name. [Pull request 2515](https://github.com/dsx-ai-factory/nvke/pull/2515) has the new description for the object form. Its title did not change. [Pull request 2516](https://github.com/dsx-ai-factory/nvke/pull/2516) is closed, with the closing note as its last comment. The comment on [pull request 2280](https://github.com/dsx-ai-factory/nvke/pull/2280) is posted, and it offers the two commits of `lab/capi-failure-domain-on-pr-2280` ([`52cafd155`](https://github.com/dims/dsx-nvke/commit/52cafd155b56a789ae6f15e589af982743181150)). An answer of the author of that pull request is open. What is left for Davanum: the question on the three firewall rules when the amd64 reader is through, his word on the signature of the single branch, which gets it when its docs are final unless he says no, the reason column of the provider kinds, and his read of the decision record.
 
 Two reports of that night say where the work stands beside the runs:
 
