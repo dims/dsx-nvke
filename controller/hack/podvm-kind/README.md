@@ -422,12 +422,40 @@ The Node is not Ready for a short time. Then it is Ready with another boot ID.
 
 ## Clean up
 
-Delete each tenant cluster with `nvkectl delete cluster` first, and stop the
-port forward of step 7. Then:
+Delete each tenant cluster first, and look at what the delete leaves:
+
+```bash
+nvkectl delete cluster podvm-example
+nvkectl get clusters
+kubectl --context kind-podvm -n podvm-clusters get pods,pvc,service
+kubectl --context kind-podvm -n nvke-system get podvmclusters,podvmmachines
+kubectl --context kind-podvm get pv
+docker ps --format '{{.Names}}'
+```
+
+After one to two minutes no cluster, no pod, no claim, no Service and no
+provider object is left. The twelve volumes of the class `podvm-block` have
+the status `Available` again, with no step by hand. The list of volumes has
+13 lines, because the volume of the class `standard` of the SPIRE server
+stays. `docker ps` shows the four kind nodes, and the build container of
+`buildx` if an image build made one.
+
+Stop the port forward of step 7. Then:
 
 ```bash
 controller/hack/podvm-kind/down.sh
 ```
+
+`down.sh` stops the simulator, deletes the kind cluster, detaches the loop
+devices, deletes their files and removes the network `podvm-nodenet`. These
+things stay on the machine:
+
+- The kernel modules `vhost_vsock`, `vhost_net` and `openvswitch`, and the
+  inotify limit, until the next restart.
+- The Docker network `kind`, and each image that you built or pulled.
+- The folders `~/kata-kernel`, `~/.local/state/podvm-kind` and `/tmp/kata-out`.
+  In the tree, the folder `controller/.local` and the file `podvm.kubeconfig`.
+- The site `podvm` in the settings of `nvkectl`, and its token cache.
 
 ## What is not covered
 
