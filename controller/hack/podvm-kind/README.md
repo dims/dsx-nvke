@@ -39,7 +39,7 @@ controller, of the node agent or of the simulator, with its own review.
 | The NVKE controller gives up on a control plane node that waits with `FailureDomainUnavailable`, and makes a new node in another failure domain | The NVKE controller shows the message, and the node waits |
 | A fix of the node agent. It builds the configuration for the upload of the certificates on each control plane node | No control plane node joins after the first node is gone, because the node address of a pod is on its second interface |
 | A fix of the node agent. It does not write `kubeadm-config` when etcd encryption is turned on | No control plane node joins after etcd encryption is turned on |
-| A fix of the simulator. It reads the answer of the systemd check of a worker from the standard output only | A worker of the simulator can fail at its start |
+| A fix of the simulator. It waits for systemd in the container of a worker before it runs the start commands of the worker | A worker of the simulator can fail at its start |
 
 ## What the machine needs
 
