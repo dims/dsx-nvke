@@ -396,6 +396,10 @@ func (r *MachineReconciler) allocateAddress(
 // yet is deleted and made again with the node rule of the new failure domain.
 // See podWaitsInAnotherFailureDomain. A machine with a bound volume claim
 // keeps its pod, see boundClaim.
+//
+// A machine that has a place keeps it. The provider records the failure
+// domain when the pod first has a node, and each later pod gets the node rule
+// of that record. See recordFailureDomain.
 func (r *MachineReconciler) reconcilePod(
 	ctx context.Context,
 	machine *infrav1.PodVMMachine,
@@ -406,6 +410,9 @@ func (r *MachineReconciler) reconcilePod(
 	pod, err := r.ownedPod(ctx, machine)
 	if err != nil {
 		return r.reportProblem(ctx, machine, err, logger)
+	}
+	if err := r.recordFailureDomain(ctx, machine, pod, logger); err != nil {
+		return nil, ctrl.Result{}, err
 	}
 
 	if request := ownerMachine.Annotations[rebootAnnotation]; request != "" && request != machine.Status.LastRebootRequest {
@@ -510,6 +517,39 @@ func (r *MachineReconciler) reconcilePod(
 	}
 
 	return pod, ctrl.Result{}, nil
+}
+
+// recordFailureDomain writes status.failureDomain one time: when the pod of
+// the machine first has a node. The value is the failure domain of the node
+// rule of that pod, which is where the scheduler placed it. The Machine can
+// name another failure domain by then.
+//
+// From then on the machine has a place, and the provider never changes the
+// record. buildPod gives each later pod the node rule of the record, so a new
+// pod after a lost pod or a reboot request runs where the volumes of the
+// machine are, also when a caller moved the Machine in the meantime. Cluster
+// API copies the field to status.failureDomain of the Machine.
+func (r *MachineReconciler) recordFailureDomain(
+	ctx context.Context,
+	machine *infrav1.PodVMMachine,
+	pod *corev1.Pod,
+	logger *slog.Logger,
+) error {
+	if machine.Status.FailureDomain != "" || pod == nil || pod.Spec.NodeName == "" {
+		return nil
+	}
+	placed := podFailureDomain(pod)
+	if placed == "" {
+		return nil
+	}
+	before := machine.DeepCopy()
+	machine.Status.FailureDomain = placed
+	if err := r.patchStatus(ctx, machine, before); err != nil {
+		return err
+	}
+	logger.Info("Pod has a node, recorded the failure domain of the machine",
+		"pod", pod.Name, "node", pod.Spec.NodeName, "failureDomain", placed)
+	return nil
 }
 
 // answerRebootRequest answers one value of the reboot annotation one time: it
