@@ -193,7 +193,7 @@ The ordering rule above applies here too: the NVKE controller checks for the `La
 
 ## Pod VM
 
-`cluster-api-provider-podvm` runs the control plane nodes of a tenant cluster as pods of the cluster that runs Cluster API. Install Cluster API as in step 2, then install the provider as its [README](../../cluster-api-provider-podvm/README.md#install) describes. A cluster request reaches it through the `infra` object, which carries a `PodVMCluster` and a `PodVMMachineTemplate`.
+`cluster-api-provider-podvm` runs the control plane nodes of a tenant cluster as pods of the cluster that runs Cluster API. Install Cluster API as in step 2, then install the provider as its [README](../../cluster-api-provider-podvm/README.md#install) describes. A cluster request reaches it through the `infra` object, which carries a `PodVMCluster` and a `PodVMMachineTemplate`. The same request names the shared address of the API servers in `controlPlaneEndpoint`. That request field, and the other changes of the NVKE controller and of the node agent that such a cluster needs, are listed in the README under [What this provider needs from NVKE](../../cluster-api-provider-podvm/README.md#what-this-provider-needs-from-nvke).
 
 The management plane then has to accept `infra` requests and reach the provider's kinds. Set these chart values:
 
