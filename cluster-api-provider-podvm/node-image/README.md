@@ -520,6 +520,28 @@ That makes two changes of the agent, kill and exec, and each is one commit. A
 guest on arm64 needs no change of the agent more. It finds a block volume
 because it boots with ACPI, see [Kata on arm64](#kata-on-arm64).
 
+No release of Kata Containers has these changes. Until a release of Kata
+Containers has the changes, the branch `integration/control-plane-kata-pods`
+of `https://github.com/dims/kata-containers` is Kata Containers 4.4.0 with
+them. The fork is only a place for the changes until then. The commit
+`264bac84b` of that branch has the two changes of the agent and one change
+of the Kata build for arm64.
+
+| Change | Commit |
+|---|---|
+| Kill | `e0f559713` |
+| Exec | `96a8d905b` |
+| The build change for arm64 | `a9fb5d8e0` and `264bac84b` |
+
+The exec commit is a backport of the first two commits of Kata Containers
+pull request 13627 to Kata Containers 4.4.0, with the difference that the exec
+point above names.
+
+The build change is not a change of the agent. With it the build of the Rust
+runtime makes `configuration-clh-runtime-rs.toml` for arm64, and the chart
+`kata-deploy` lists the shim `clh-runtime-rs` for arm64.
+[Kata on arm64](#kata-on-arm64) says why a host cluster on arm64 needs both.
+
 ## What is not covered
 
 - No automated test runs the image in a pod. The automated checks are the unit
