@@ -383,8 +383,8 @@ In a second shell, call the API of the new cluster each second until the rollout
 while sleep 1; do kc get --raw /readyz --request-timeout=3s >/dev/null && echo ok || echo FAIL; done
 ```
 
-- **Pass.** NVKE replaces the three control plane nodes one after the other. `kh -n podvm-clusters get pods -o jsonpath='{.items[*].spec.containers[0].image}'` shows the new tag three times. The loop prints no `FAIL`.
-- **Time.** In the first run the rollout took 10 min 30 s, and 620 of 620 calls had an answer. The status of the cluster is `Recycling` during the rollout. It can still be `Provisioned` for the first minute and a half after the patch: in the one-pass run on amd64 it was `Provisioned` for the first 94 s.
+- **Pass.** NVKE replaces the three control plane nodes one after the other. `kh -n podvm-clusters get pods -o jsonpath='{.items[*].spec.containers[0].image}'` shows the new tag three times. The loop prints no `FAIL`. The status of the cluster is `Provisioned` for about one to two and a half minutes after the patch, and `Recycling` from then to the end of the rollout.
+- **Time.** In the first run the rollout took 10 min 30 s, and 620 of 620 calls had an answer. The status `Provisioned` lasted about 145 s after the patch in the pass on amd64 from the tested pair, and 79 s in the pass on arm64. In an earlier one-pass run on amd64 it lasted 94 s.
 - The provider README, section "Roll to a new image", has the rules of this request.
 
 ### Scenario 6, turn etcd encryption on
@@ -397,7 +397,7 @@ nvkectl get clusters podvm-example
 nvkectl get clusters podvm-example -o yaml | grep etcdEncrypted
 ```
 
-- **Pass.** The status goes to `Updating` and back to `Provisioned`. Then `etcdEncrypted` is `true`, and each node is Ready. Then run the patch of scenario 5 with the tag `podvm-node:local`. A control plane node must still join after encryption. The first run used another tag for it, because its cluster was new and ran `podvm-node:local`.
+- **Pass.** The status goes to `Updating` and back to `Provisioned`. Then `etcdEncrypted` is `true`, and each node is Ready. Then run the patch of scenario 5 with the tag `podvm-node:local`: a control plane node must still join after encryption. The rollout after it ends with three new control plane nodes. The last block of this scenario prints `k8s:enc:secretbox:v1:`, and `kc get secret enc-check -o jsonpath='{.data.k}' | base64 -d` still prints `v`. This is the pass rule of the scenarios page of the tree. The first run used another tag for it, because its cluster was new and ran `podvm-node:local`.
 - **If not.** If the status stays `Updating` for more than 10 minutes, search the log of the controller: `kh -n nvke-controller logs deployment/nvke-controller --since=5m | grep 'Activity error'` shows the reason.
 - **Time.** In the first run the change took 6 min 58 s, and the rollout after it 10 min 26 s. The loop of scenario 5 on the API had an answer to each call in both.
 
