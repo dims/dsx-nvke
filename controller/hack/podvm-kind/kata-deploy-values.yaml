@@ -10,7 +10,8 @@
 # direct I/O for block volumes, and a larger memory overhead.
 #
 # The kata-deploy image of Kata has that configuration for amd64 only. On arm64
-# up.sh adds kata-deploy-values-arm64.yaml, which names an image that has it.
+# up.sh adds kata-deploy-values-arm64.yaml, which names an image that has it
+# and gives the drop-in of the runtime one line more.
 k8sDistribution: k8s
 shims:
   disableAll: true
@@ -27,6 +28,7 @@ customRuntimes:
     podvm:
       baseConfig: clh-runtime-rs
       # up.sh copies the two files to these paths in each kind node.
+      # kata-deploy-values-arm64.yaml has these lines again, with one more.
       dropIn: |
         [hypervisor.clh]
         kernel = "/opt/kata-podvm/vmlinux"
