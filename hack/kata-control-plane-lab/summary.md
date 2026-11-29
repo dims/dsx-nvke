@@ -71,7 +71,7 @@ The Source column of the tables names files of the lab notes. Some of them are a
 
 ## What exists as code
 
-The branches are on a public fork of the NVKE repository, `github.com/dims/dsx-nvke`, on top of the main branch. None has a pull request.
+The branches are on a public fork of the NVKE repository, `github.com/dims/dsx-nvke`, on top of the main branch. Three have a pull request since 2026-11-28: [pull request 2509](https://github.com/dsx-ai-factory/nvke/pull/2509), [pull request 2510](https://github.com/dsx-ai-factory/nvke/pull/2510) and [pull request 2511](https://github.com/dsx-ai-factory/nvke/pull/2511), for the three fix branches. The others have none yet.
 
 State on 2026-11-28 at 17:04: the branches were reworked for pull requests after the last lab test, and three fresh reviews read them. Each branch has the points of its review since 08:28. Each code branch has other commits than the lab ran. The lab ran the forms before the rework, which stay on the fork under `lab/` names. `branches-to-share.md` lists each branch with its tip and its commits. The final forms ran on 2026-11-28 by the guide `try-it.md`, in two first runs that are at their end, one on an amd64 machine and one on an arm64 machine. Each of the 13 set up steps and each of the 10 scenarios of the guide passed on both, but not in one pass from one tip. A third run did that on the arm64 machine on the same day: the whole guide in one pass from the tip of that time, each part at its first try, in 2 hours and 12 minutes. In each of these runs the pods on arm64 ran on QEMU.
 
@@ -111,7 +111,7 @@ The following parts do not exist yet (`results/phase2-results.md`):
 - A reaction to the loss of a node of the host cluster. The control plane fails with its host cluster.
 - Workers on real bare metal in the same cluster. Phase 3 showed the form with the NICo simulator only. It used the `infra` path, where a worker pool has none of the functions of a NICo pool in NVKE, such as releases and placement retries. NVKE needs a decision on the request form for a product.
 - A repair for a cluster that already lost its API server settings when encryption was turned on. The second agent fix stops the loss and does not bring the settings back.
-- An issue for each pull request. The repository asks for one, and for a new feature the issue must be agreed before the work. No issue exists.
+- An issue for each pull request. The repository asks for one, and for a new feature the issue must be agreed before the work. Davanum filed the three pull requests of 2026-11-28 himself. This page does not know if they have issues. No issue exists for the other branches.
 
 The following parts were open at the end of the lab, and they ran on 2026-11-28:
 
