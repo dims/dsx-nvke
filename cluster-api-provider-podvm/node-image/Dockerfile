@@ -4,13 +4,14 @@
 # The node image for the pods of cluster-api-provider-podvm: the container node
 # image of this repository (controller/hack/capd-kindest-node) plus what the pod
 # contract needs. build-image.sh makes the build context: the files of this
-# folder and the program podvm-bootstrap. The build uses no network.
+# folder and the programs podvm-bootstrap and wait-for-clock. The build uses no
+# network.
 
 ARG BASE_IMAGE=cwe-capd-kindest-node:local
 FROM ${BASE_IMAGE}
 
 COPY podvm-entrypoint podvm-bootstrap podvm-endpoint-ready /usr/local/bin/
-COPY format-if-empty ovs-datapath-check build-ctr /usr/local/lib/podvm/
+COPY format-if-empty ovs-datapath-check build-ctr wait-for-clock /usr/local/lib/podvm/
 COPY units/podvm-bootstrap.service units/podvm-bootstrap-final.service /etc/systemd/system/
 COPY units/zz-podvm-builtin-datapath.conf /etc/systemd/system/ovs-vswitchd.service.d/
 COPY units/zz-podvm-agent-flags.conf /etc/systemd/system/nvke-agent.service.d/
