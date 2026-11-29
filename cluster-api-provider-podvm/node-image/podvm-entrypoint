@@ -119,4 +119,12 @@ if ! ip -o -4 addr show dev "${PODVM_NODE_INTERFACE:-net1}" 2>/dev/null | grep -
   log "WARN: the node address ${PODVM_NODE_ADDRESS:-} is not on ${PODVM_NODE_INTERFACE:-net1}"
 fi
 
+# A machine whose kernel has no start value for its clock starts with a wrong
+# clock, and its time service sets the clock some seconds later. A Kata guest
+# that boots with ACPI on arm64 is such a machine. systemd, the SPIRE agent and
+# kubeadm must not start before that: they make and check certificates. The
+# helper waits for a synchronized clock there, and it stops the start when none
+# comes. On amd64 it does not wait.
+/usr/local/lib/podvm/wait-for-clock
+
 exec /usr/local/bin/entrypoint /sbin/init
