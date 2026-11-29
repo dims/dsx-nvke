@@ -598,6 +598,94 @@ address. So a rollout with `maxSurge: 1` needs one free address in the range
 and two free volumes. The address of an old node is free, and its two claims
 are deleted, when its `PodVMMachine` is gone.
 
+With volumes that stay on one host node, the room must be in the right
+failure domain. The NVKE controller gives the new node of a step the failure
+domain of the node that the step replaces. So each failure domain needs room
+for two machines, its control plane node and one new node:
+
+- Two volumes for `/var` and two volumes for etcd.
+- The CPU and the memory of two pods.
+
+A worker machine of this provider on the same host node needs its two volumes
+there too.
+
+Without that room the pod of the new node waits with the reason
+`FailureDomainUnavailable`, see [A pod with no place](#a-pod-with-no-place).
+The provider reports that state and does nothing else. The rule and its time
+are those of the NVKE controller. An NVKE controller that reads the reason
+gives up on the node after 15 minutes and makes a new node in another failure
+domain. That wait comes again for each failure domain with no room. After
+that, two control plane nodes of the cluster can run on one host node, and
+nothing moves a node back. The loss of that host node then costs the quorum
+of etcd.
+
+### Change the Kubernetes version
+
+A node runs the Kubernetes version that its node image carries. So a new
+version needs a node image for that version first. Then one request names
+both, the version and the machine template with the new image:
+
+```bash
+curl -X PATCH "<API_URL>/api/clusters/<CLUSTER_ID>" \
+  -H 'Content-Type: application/json' \
+  -d '{"controlPlaneKubernetesVersion": "<K8S_VERSION>",
+       "controlPlaneConfig": {"infra": {"machineTemplate": {
+        "apiVersion": "infrastructure.cluster.x-k8s.io/v1alpha1",
+        "kind": "PodVMMachineTemplate",
+        "spec": {"template": {"spec": {
+          "image": "registry.example.com/nvke/podvm-node:<K8S_VERSION>",
+          "resources": {"cpu": "4", "memory": "8Gi"},
+          "volumes": {
+            "var": {"storageClassName": "block-storage", "size": "40Gi"},
+            "etcd": {"storageClassName": "block-storage", "size": "10Gi"}
+          }
+        }}}
+      }}}}'
+```
+
+The request takes the place of step 2 in
+[Upgrade the control plane](../docs/workload-clusters/upgrade.md#upgrade-the-control-plane).
+The NVKE controller then replaces each control plane node with a node of the
+new image. The rules and the room are those of
+[Roll to a new image](#roll-to-a-new-image). The workers keep their version.
+
+### Replace one node
+
+The NVKE controller refuses the delete of a healthy control plane node when
+fewer than three joined control plane nodes would remain. So in a cluster
+with three control plane nodes, raise the count first:
+
+1. Set `controlPlaneConfig.desiredCount` to 4, and wait until four control
+   plane nodes are joined.
+2. Delete the node. The cluster then has fewer nodes than the count, so the
+   NVKE controller makes a new node by itself.
+3. When the new node is joined, set the count back to 3. The NVKE controller
+   removes one node.
+
+```bash
+curl -X PATCH "<API_URL>/api/clusters/<CLUSTER_ID>" \
+  -H 'Content-Type: application/json' \
+  -d '{"controlPlaneConfig": {"desiredCount": 4}}'
+
+curl -X DELETE "<API_URL>/api/nodes/<NODE_ID>"
+
+curl -X PATCH "<API_URL>/api/clusters/<CLUSTER_ID>" \
+  -H 'Content-Type: application/json' \
+  -d '{"controlPlaneConfig": {"desiredCount": 3}}'
+```
+
+The fourth node and the new node each need one free address and two free
+volumes, as each new node of a rollout does. For the room in a failure
+domain, see [Roll to a new image](#roll-to-a-new-image).
+
+One run of these steps, on one machine with nested virtualization, took about
+2 minutes for the fourth node, about 4 minutes for the new node after the
+delete, and about 1 minute for the removal of one node at the end. In that
+run no Machine moved to another failure domain.
+
+The replace of a node after the loss of its host node is not tested. For the
+delete of such a machine, see [Limits](#limits).
+
 ## What the NVKE controller needs
 
 The chart values that the NVKE controller needs for this provider are in
