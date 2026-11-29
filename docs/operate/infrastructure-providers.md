@@ -72,6 +72,10 @@ Adding a provider is a change to NVKE, not configuration. It needs a Cluster API
 
 To propose a provider, open an issue in the `dsx-ai-factory/nvke` repository.
 
+## When a failure domain has no room
+
+NVKE moves a pending control-plane node out of a failure domain that has no room for it, and a Cluster API infrastructure provider that you use through `infra` gets that move when it does two things. First, it reports the full failure domain: it sets the `Ready` condition of its infrastructure machine to `False` with the reason `FailureDomainUnavailable` and a message that starts with `failure domain "<name>":`, where `<name>` is `spec.failureDomain` of the `Machine`. Cluster API copies that condition to the `InfrastructureReady` condition of the `Machine`, and NVKE reads it there while the machine has no address in `status.addresses`. When the node keeps that report for the controller chart value `controlPlaneFailureDomainFallback.gracePeriod`, `10m` by default, and the cluster has another control-plane failure domain, NVKE changes `spec.failureDomain` of the `Machine` to that failure domain. NVKE does not delete the `Machine` and does not change the infrastructure machine. So, second, the provider acts when `spec.failureDomain` of the `Machine` changes for a machine that is not provisioned: it places the machine in the new failure domain and names that failure domain in its next report. With any other reason, or with a message that names another failure domain, the node waits where it is.
+
 ## Check providers and their clusters
 
 `nvkectl get providers` lists each provider with its state, read from the management cluster. `CONFIGURED` means the provider's CRDs are established, its controller is available and its credentials Secret exists. The provider pages describe the other states.
