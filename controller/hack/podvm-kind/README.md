@@ -57,6 +57,7 @@ docker run --rm busybox:1.36 wget -q -O /dev/null https://github.com && echo "a 
 The commands show the device, a Docker version of 28 or more, a `buildx`
 version, and the last line. With no last line, a container does not reach the
 internet, and no step of this page works.
+[Known obstacles](#known-obstacles) names two causes.
 
 ## The addresses
 
@@ -456,6 +457,34 @@ things stay on the machine:
 - The folders `~/kata-kernel`, `~/.local/state/podvm-kind` and `/tmp/kata-out`.
   In the tree, the folder `controller/.local` and the file `podvm.kubeconfig`.
 - The site `podvm` in the settings of `nvkectl`, and its token cache.
+
+## Known obstacles
+
+- **A firewall that drops forwarded packets of a Docker bridge.** Then no
+  container reaches the internet. A kind node cannot install D-Bus or pull an
+  image, a node of the tenant cluster cannot pull, and the build containers of
+  Kata cannot download. This page has no way around it.
+- **A name server that a container cannot reach.** Docker gives a container
+  the name servers of the machine. If the name server of the machine answers
+  on one interface only, the check of the machine fails with `bad address`.
+  Give the Docker daemon a name server that a container reaches, with its
+  `dns` setting.
+- **`kind load docker-image` fails in section 5.** `install-capnico.sh` uses
+  `kind load` for the CAPNICo image, and section 3 says when that command
+  fails. The image `cluster-api-provider-nico:local` is then built and not
+  loaded. Load it with the loop of section 3, with that image name. Then run
+  the `install-capnico.sh` line of section 5 again with `KIND_BIN=true` in
+  front, so that the script skips its own load.
+- **The subnet `172.28.0.0/16` is in use.** `up.sh network` then fails. The
+  subnet is a constant of `up.sh`, of `metallb.yaml` and of the example
+  request.
+- **On arm64, the first start of a container after its end can fail.** After
+  a container ends, the guest needs a moment to give its block volumes back. A
+  start of the container in that moment fails with
+  `The file is already locked`. The kubelet starts the container again, and
+  that start passes. In five starts of a control plane node in the same pod,
+  one failed so and passed 13 s later. No step of this page starts a container
+  again in place. NVKE and the provider make a new pod.
 
 ## What is not covered
 
