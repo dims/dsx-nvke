@@ -225,6 +225,22 @@ fewer than twelve volumes, read the logs of the pods in the namespace
 `no image podvm-kata-deploy:4.4.0` at the step `kata` means that
 `kata-deploy-image.sh` did not run.
 
+Check Kata with a plain pod on the runtime class, before any other step uses
+it:
+
+```bash
+kubectl --context kind-podvm run kata-check --image=busybox:1.36 --restart=Never --overrides='{"spec":{"runtimeClassName":"kata-podvm"}}' -- sleep 3600
+kubectl --context kind-podvm wait --for=condition=Ready pod/kata-check --timeout=120s
+kubectl --context kind-podvm exec kata-check -- uname -r
+kubectl --context kind-podvm delete pod kata-check
+```
+
+`uname -r` prints `6.18.62`, which is the guest kernel and not the kernel of
+the machine. If not, `kubectl --context kind-podvm describe pod kata-check`
+names the fault. A message about the kernel or the image file means that
+section 1 did not give the file that `up.sh kata` copied. Without this check a
+wrong file shows late, as a control plane pod that does not start.
+
 Then load the four images into the kind nodes:
 
 ```bash
