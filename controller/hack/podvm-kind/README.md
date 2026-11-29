@@ -48,8 +48,8 @@ controller, of the node agent or of the simulator, with its own review.
 - Docker 28 or newer with `buildx`, `kind`, `kubectl`, `helm` and `clusterctl`.
 - `git`, Go, a C compiler and `make`, for the builds. The node image README
   lists what its kernel build needs more.
-- `python3`, `curl`, `jq`, and `tar` with `zstd`. The scripts and the commands
-  of this page call them.
+- `python3`, `curl`, `jq`, `tar` and `zstd`. The scripts and the commands of
+  this page call them.
 - The versions that this repository is tested with: `make/tool-versions.mk`
   pins `kind`, `kubectl`, `helm` and Cluster API, which is also the version of
   `clusterctl`, and `go.work` pins Go.
