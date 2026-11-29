@@ -172,9 +172,10 @@ brings the endpoint.
    status.podName. This happens before any object exists.
 4. Copy the bootstrap Secret into the pod namespace, one time.
 5. Make the two volume claims and the pod.
-6. When the node agent in the pod answers, write status.addresses, then
+6. When the pod has a node, write status.failureDomain, one time.
+7. When the node agent in the pod answers, write status.addresses, then
    spec.providerID, then status.initialization.provisioned.
-7. Set spec.providerID on the Node of the new cluster.
+8. Set spec.providerID on the Node of the new cluster.
 ```
 
 ### When a machine is ready
@@ -272,6 +273,51 @@ has that value in the label `spec.failureDomainLabelKey`, or it is the host node
 with that name. The pods of one cluster prefer different host nodes. That rule
 is a preference, so the extra pod of a rollout can start.
 
+Kubernetes does not let the node rule of a pod change. So the rule is also the
+record of the failure domain that a pod was built for. The provider reads it
+from the pod and keeps no annotation for it, so a pod of an earlier version of
+the provider needs nothing.
+
+A machine that has a place keeps it. When the pod of a machine first has a
+node, the provider writes the failure domain of the node rule of that pod to
+`status.failureDomain` of the `PodVMMachine`. It writes the field one time and
+never changes it. Each later pod of the machine, after a lost pod or a reboot
+request, gets the node rule of that failure domain, also when the Machine
+names another one by then. The volumes of the machine can be on a host node of
+the first failure domain, and a pod with another rule could never start there.
+A machine whose pod has no node rule gets no record.
+
+`status.failureDomain` is the field of the Cluster API contract for an
+infrastructure machine. Cluster API copies it to `status.failureDomain` of the
+Machine when the machine is provisioned, and does nothing else with it. So the
+status of the Machine says where the node runs, also when
+`Machine.spec.failureDomain` names another failure domain.
+
+A caller can move a Machine to another failure domain in place: it changes
+`Machine.spec.failureDomain` and deletes nothing. The provider acts when the
+failure domain of a Machine changes for a machine that is not provisioned. What
+it does depends on the pod and on the machine:
+
+| The pod | What the provider does |
+|---|---|
+| Has no node. The machine has no record in `status.failureDomain`, is not provisioned, and none of its volume claims is bound | It deletes the pod and makes it again with the node rule of the new failure domain. The new pod has the same name, the same address, the same hardware address and the same two volume claims |
+| Has no node, and a volume claim of the machine is bound | Nothing. A bound claim ties the node to the place of its volume. The pod keeps its node rule, and the message of the `Ready` condition says that the claim is bound and that the pod does not follow the Machine |
+| Has no node, and the machine has a record in `status.failureDomain` or is provisioned | Nothing. The pod keeps its node rule. For a machine with a record it is the rule of the record |
+| Has a node | Nothing. The pod stays where it is, also when it does not run yet |
+
+The same holds when a Machine gets its first failure domain and when it loses
+its failure domain: a pod of the first row is made again with the rule, or
+with no rule.
+
+The provider does not change the Machine. For a pod that stays, the Machine
+names a failure domain in which its node does not run.
+
+With binding at the first use the claims of a pod that never had a node are
+not bound, so the first row is the usual case, see
+[The block volumes](#the-block-volumes). A claim is bound while the pod has no
+node with immediate binding, and after an earlier pod of the machine had a
+node.
+
 ### A pod with no place
 
 The scheduler of the host cluster can find no node for a pod, for example when
@@ -283,15 +329,31 @@ when the host cluster changes.
 The provider reports that state in the `Ready` condition of the `PodVMMachine`,
 with the status `False`:
 
-| The Machine | Reason | Message |
+| The pod | Reason | Message |
 |---|---|---|
-| Names a failure domain | `FailureDomainUnavailable` | The pod, the failure domain and the text of the scheduler |
-| Names no failure domain | `PodUnschedulable` | The pod and the text of the scheduler |
+| Has the node rule of a failure domain | `FailureDomainUnavailable` | `failure domain "<failure domain>": Pod <namespace>/<name> cannot be scheduled: <text of the scheduler>` |
+| Has no node rule | `PodUnschedulable` | `Pod <namespace>/<name> cannot be scheduled: <text of the scheduler>` |
 
-The provider does not delete the pod and does not move it. When the pod gets a
-node, the reason goes back to `WaitingForPod`, and the machine comes up the
-usual way. Another reason of `PodScheduled`, for example `SchedulerError`, is
-not reported this way.
+The start `failure domain "<failure domain>":` of the first message is a
+contract with the caller: a caller that moves a Machine to another failure
+domain matches it with the failure domain that the Machine names, in the same
+form for each provider.
+
+The failure domain in the message is the one of the node rule of the pod. So
+a report never names a failure domain in which the scheduler did not try the
+pod. The Machine can name another failure domain at that time: for a moment
+after a caller moved the Machine, and for a pod that stays, see
+[Placement](#placement). The caller then finds no report about the failure
+domain that the Machine names, and it does not move the node again.
+
+The provider does not pick another failure domain. While the Machine names the
+failure domain of the pod, the provider leaves the pod to the scheduler. When
+the pod gets a node, the reason goes back to `WaitingForPod`, and the machine
+comes up the usual way. When the Machine names another failure domain and the
+machine has no place yet, the provider deletes the pod and makes it again for
+that failure domain, see [Placement](#placement). The reason is then
+`WaitingForPod` until the scheduler has looked at the new pod. Another reason
+of `PodScheduled`, for example `SchedulerError`, is not reported this way.
 
 `FailureDomainUnavailable` is a contract with the NVKE controller. Cluster API
 copies the `Ready` condition of the `PodVMMachine` into the
@@ -301,13 +363,22 @@ control plane node that waits with it in another failure domain. The provider
 sets this reason for no other state. That needs an NVKE controller that reads
 the reason, see [What the NVKE controller needs](#what-the-nvke-controller-needs).
 
+The provider also works with a caller that moves a Machine to another failure
+domain in place and deletes nothing. The same machine then keeps its address
+and its claims, and only the pod is made again, see [Placement](#placement).
+Right after such a move the condition can still hold the report about the
+failure domain that the node just left. The start of the message is there for
+this case.
+
 The node can then land on a host node that already has a control plane node of
 the cluster, because the spread rule of the pods is a preference.
 
 ### A lost pod and a reboot
 
 When the pod of a machine is gone, the provider makes it again with the same
-name, the same claims, the same address and the same hardware address. The node
+name, the same claims, the same address and the same hardware address. For a
+machine that has a place, the new pod also has the node rule of the failure
+domain in `status.failureDomain`, see [Placement](#placement). The node
 keeps its state on the two volumes. The provider does not copy the bootstrap
 Secret again when the copy exists. A pod in the phase `Failed` or `Succeeded`
 counts as lost: the provider deletes it and makes it again.
@@ -380,9 +451,15 @@ limit of 5 seconds, because the controller reconciles one machine at a time.
 - It does not move a pod after the loss of a host node. A volume of a lost node
   may not attach on another node, and nothing fences the old virtual machine.
   An operator starts the replace.
-- It does not act on a pod that cannot be scheduled. The pod stays pending, and
-  the machine stays not provisioned. The provider reports the state, and the
-  NVKE controller decides.
+- It does not pick another failure domain for a pod that cannot be scheduled.
+  The pod stays pending, and the machine stays not provisioned. The provider
+  reports the state, and the NVKE controller decides. When the Machine then
+  names another failure domain, the provider makes the pod again for it, see
+  [Placement](#placement).
+- It does not move a machine that has a place. When the Machine names another
+  failure domain, a pod that has a node stays, and so does the pod of a
+  machine with a record in `status.failureDomain`, with a bound volume claim,
+  or with the provisioned flag.
 - It does not check another user of the node network. The address range must
   belong to the provider alone.
 - It does not support IPv6 addresses. The hardware address comes from an IPv4
