@@ -23,6 +23,8 @@
 #
 # Not in the default run:
 #   sim        start the NICo simulator, with its workers on the node network
+#   sim-check  end with an error when the simulator is gone or does not answer
+#   sim-probe  ask the simulator from a pod of the host cluster, as CAPNICo does
 #   env        print the settings that deploy-stack.sh needs for this cluster
 #
 # Every step can run again. Nothing here survives a restart of the machine or
@@ -362,6 +364,47 @@ step_sim() {
   die "nico-sim did not answer; the log is ${STATE_DIR}/nico-sim/nico-sim.log"
 }
 
+# The simulator is a process of this machine, and nothing starts it again. A
+# wait for a worker runs to its limit when the process is gone, so a script
+# that waits asks here before each look.
+step_sim_check() {
+  local gateway pid pid_file="${STATE_DIR}/nico-sim/nico-sim.pid" sim_log="${STATE_DIR}/nico-sim/nico-sim.log"
+  if [[ -s "${pid_file}" ]]; then
+    pid="$(cat "${pid_file}")"
+    kill -0 "${pid}" 2>/dev/null || die "nico-sim is gone (process ${pid}); the log is ${sim_log}"
+  fi
+  gateway="$(kind_gateway)"
+  [[ -n "${gateway}" ]] || die "cannot read the gateway of the Docker network kind"
+  curl -fsS -m 5 "http://${gateway}:${NICO_SIM_PORT}/healthz" >/dev/null 2>&1 \
+    || die "nico-sim does not answer on ${gateway}:${NICO_SIM_PORT}; the log is ${sim_log}"
+}
+
+# CAPNICo is a pod of the host cluster and reaches the simulator at the gateway
+# of the kind network. A firewall of the machine can drop that path while the
+# check of the step sim, which asks from the machine itself, passes. So this
+# step asks from a pod.
+step_sim_probe() {
+  local gateway phase="" pod=nico-sim-probe _
+  gateway="$(kind_gateway)"
+  [[ -n "${gateway}" ]] || die "cannot read the gateway of the Docker network kind"
+  log "asking nico-sim on ${gateway}:${NICO_SIM_PORT} from a pod of the host cluster"
+  k delete pod "${pod}" --ignore-not-found --timeout=60s >/dev/null
+  k run "${pod}" --image=busybox:1.36 --restart=Never --quiet -- \
+    wget -q -T 10 -O /dev/null "http://${gateway}:${NICO_SIM_PORT}/healthz"
+  for _ in $(seq 1 60); do
+    phase="$(k get pod "${pod}" -o jsonpath='{.status.phase}' 2>/dev/null || true)"
+    [[ "${phase}" == Succeeded || "${phase}" == Failed ]] && break
+    sleep 2
+  done
+  if [[ "${phase}" != Succeeded ]]; then
+    k describe pod "${pod}" | tail -n 20 >&2 || true
+    k logs "${pod}" >&2 || true
+    k delete pod "${pod}" --wait=false >/dev/null || true
+    die "a pod of the host cluster does not reach nico-sim on ${gateway}:${NICO_SIM_PORT} (pod phase ${phase:-unknown}): a firewall of the machine can drop packets from the Docker network kind"
+  fi
+  k delete pod "${pod}" --wait=false >/dev/null
+}
+
 # The address of the control plane node of the host cluster on the node
 # network. A node of a tenant cluster reaches the SPIRE server there.
 step_env() {
@@ -385,6 +428,7 @@ fi
 for step in "$@"; do
   case "${step}" in
     host | network | cluster | nodes | multus | kata | metallb | storage | sim | env) "step_${step}" ;;
+    sim-check | sim-probe) "step_${step//-/_}" ;;
     *) die "unknown step ${step}: see the header of $0" ;;
   esac
 done
