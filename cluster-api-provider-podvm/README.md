@@ -485,6 +485,7 @@ request:
   },
   "controlPlaneConfig": {
     "desiredCount": 3,
+    "systemReservedMemory": "512Mi",
     "infra": {
       "machineTemplate": {
         "apiVersion": "infrastructure.cluster.x-k8s.io/v1alpha1",
@@ -505,6 +506,15 @@ request:
   }
 }
 ```
+
+Set `controlPlaneConfig.systemReservedMemory` to a small value. The default is
+`16Gi` for the system, with `2Gi` more for Kubernetes. A pod of 6Gi or 8Gi has
+less memory than that, and the kubelet does not start.
+
+As a caution, give the new cluster a pod range and a Service range that the
+host cluster does not use. The sample has the Service range `10.96.0.0/12`,
+which is the default of a host cluster that kubeadm made. This caution is not
+a tested fact.
 
 The controller chart grants the NVKE controller the rights for the three kinds
 and their CRDs with the values `capi.rbac.create` and `capi.rbac.podvm`.
