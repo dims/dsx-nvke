@@ -779,6 +779,29 @@ curl -X PATCH "<API_URL>/api/clusters/<CLUSTER_ID>" \
       }}}}'
 ```
 
+The request carries the whole template. So it has each field that the control
+plane nodes have now with the same value, and the field that changes with its
+new value. The fields are these:
+
+- `image`.
+- `imagePullPolicy`, when the cluster sets one.
+- `resources`, with `cpu` and `memory`.
+- `volumes`, with the storage class and the size of `var` and of `etcd`.
+
+The machine templates in the host cluster have the values that the nodes have
+now:
+
+```bash
+kubectl get podvmmachinetemplates --all-namespaces -o yaml
+```
+
+The new image must be in its place before the request. Each new pod gets the
+image by the pull policy of the template:
+
+- With `Always` or `IfNotPresent`, the image is in a registry that each host
+  node can pull from.
+- With `Never`, the image is in the image store of each host node.
+
 The NVKE controller then replaces each control plane node whose template
 differs from the new one, one node at a time. The rules are those of step 1 in
 [Upgrade the control plane](../docs/workload-clusters/upgrade.md#upgrade-the-control-plane):
@@ -840,8 +863,9 @@ curl -X PATCH "<API_URL>/api/clusters/<CLUSTER_ID>" \
 The request takes the place of step 2 in
 [Upgrade the control plane](../docs/workload-clusters/upgrade.md#upgrade-the-control-plane).
 The NVKE controller then replaces each control plane node with a node of the
-new image. The rules and the room are those of
-[Roll to a new image](#roll-to-a-new-image). The workers keep their version.
+new image. The fields of the request, the place of the image, the rules and
+the room are those of [Roll to a new image](#roll-to-a-new-image). The workers
+keep their version.
 
 ### Replace one node
 
