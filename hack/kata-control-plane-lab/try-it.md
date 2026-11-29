@@ -38,10 +38,10 @@ State of 2026-11-29. On arm64 the tested path is Cloud Hypervisor, as on amd64. 
 - The commands are the same on both architectures, but for one more build on arm64 in step 4. The README and the scripts take the architecture from the machine.
 - The hypervisor is the same: Cloud Hypervisor with the Rust runtime of Kata. Kata Containers 4.4.0 has both for arm64, in its kata-deploy image. What it lacks there is one configuration file, and its chart lists the runtime for amd64 only. So on arm64 step 4 builds a kata-deploy image with that file, `podvm-kata-deploy:4.4.0`, and `up.sh` loads it into the kind nodes. The build compiles nothing. In the pass it took 38 s, with the pull of the image of Kata. It can go when a Kata release has the file for arm64.
 - The guest boots with ACPI on arm64. Kata gives a block volume to a guest as a disk that comes after the boot. A Cloud Hypervisor guest on arm64 that boots with a device tree gets no event for such a disk, and it does not give the disk back when its container ends. With ACPI the Kata agent finds the disk, and a container with a block volume starts again in the same pod. Two kernel parameters turn ACPI on, `acpi=on acpi=nospcr`. They are in the arm64 values file of the kind host cluster, `controller/hack/podvm-kind/kata-deploy-values-arm64.yaml`, so this guide has no new step for them. The NVKE commit of the first lines has them.
-- The node image waits for a right clock on arm64. A guest with ACPI on arm64 has no clock device. Its clock is wrong for the first seconds after the boot, until the time service of the guest sets it. So a small program of the node image, `wait-for-clock`, waits for a right clock before systemd starts. In the test it waited 6.3 s, 6.8 s and 28.6 s in the three first control plane nodes, and 31.1 s in a pod that came back. After 60 s with no right clock the program stops, and the node does not start. On a machine with a clock device it does not wait. The NVKE commit of the first lines has the program.
+- The node image waits for a right clock on arm64. A guest with ACPI on arm64 has no clock device. Its clock is wrong for the first seconds after the boot, until the time service of the guest sets it. So a small program of the node image, `wait-for-clock`, waits for a right clock before systemd starts. In the test it waited 6.3 s, 6.8 s and 28.6 s in the three first control plane nodes, and 31.1 s in a pod that came back. After 60 s with no right clock the program stops, and the node does not start. The program does not wait where the kernel has a start value for its clock: on each amd64 machine, with or without a clock device, and on an arm64 machine with a clock device. Its first form waited on amd64 too. The clock of an amd64 guest is right from its boot and never counts as synchronized, so a fresh run on amd64 stopped in scenario 1 with that form. The NVKE commit of the first lines has the corrected program. No run with the corrected program has a result yet.
 - The Kata agent needs two changes, and no third one for arm64. The two are those of step 4. With a device tree guest the agent needed a third change, because it looked for a new disk in the place that QEMU has. The Kata commit [`f59366956`](https://github.com/dims/kata-containers/commit/f59366956ad9aab754b169c4b81337813bf50087) has that change, and the two one-pass runs used it. Without it a control plane pod does not start in a device tree guest on arm64, because it has two block volumes. The Kata commit of the first lines does not have it, and it does not need it, because the NVKE commit of the first lines boots the guest with ACPI. The pair that passed, [`b2b27e33`](https://github.com/dims/dsx-nvke/commit/b2b27e332fc5eddf84ddb8f484b098c9f9a00dc2) with [`f59366956`](https://github.com/dims/kata-containers/commit/f59366956ad9aab754b169c4b81337813bf50087), is the device tree form.
-- What ran with ACPI, on 2026-11-29, on the same arm64 machine. Steps 7 to 13 passed in 10 minutes. One request made a cluster with three control plane nodes and one worker, as scenario 1 has it, and the four nodes were Ready after 258 s. The container of a control plane node started again in the same pod five times, on three nodes, with both block volumes each time. A lost pod came back, as scenario 3 has it, and the delete of scenario 10 passed. The guest image of that test had a Kata agent with the two changes only. The NVKE tree of that test was [`b2b27e33`](https://github.com/dims/dsx-nvke/commit/b2b27e332fc5eddf84ddb8f484b098c9f9a00dc2) with three patches on top. The NVKE commit of the first lines has the three changes of that test, and it did not run yet.
-- What did not run with ACPI: scenarios 2, 4, 5, 6, 7, 8 and 9, and so the whole guide in one pass. A fresh run of the whole guide on both machines starts now.
+- What ran with ACPI, on 2026-11-29, on the same arm64 machine. Steps 7 to 13 passed in 10 minutes. One request made a cluster with three control plane nodes and one worker, as scenario 1 has it, and the four nodes were Ready after 258 s. The container of a control plane node started again in the same pod five times, on three nodes, with both block volumes each time. A lost pod came back, as scenario 3 has it, and the delete of scenario 10 passed. The guest image of that test had a Kata agent with the two changes only. The NVKE tree of that test was [`b2b27e33`](https://github.com/dims/dsx-nvke/commit/b2b27e332fc5eddf84ddb8f484b098c9f9a00dc2) with three patches on top. The NVKE commit of the first lines has the three changes of that test, with the corrected clock program, and it did not run the whole guide yet.
+- What did not run with ACPI: scenarios 2, 4, 5, 6, 7, 8 and 9, and so the whole guide in one pass. A fresh run of the whole guide is in work.
 - One limit with ACPI. A start of a container right after its end can fail one time with `The file is already locked`, and the kubelet starts the container again. In the test four of the five starts passed at the first try. One failed that way, 68 ms after the end of the old container, and passed at the second try 13 s later. "Known obstacles" has it.
 - The decision for ACPI is of 2026-11-29, and it can still be taken back. The device tree form is what the arm64 pass proved. It stays on the two forks, as the two branches that the first paragraph names.
 - The guest kernel, the name of the runtime class and each other step are the same as on amd64. A kind node needs no larger `/dev/shm` any more: Cloud Hypervisor does not keep the memory of a guest there.
@@ -118,7 +118,7 @@ grep -c -E '^CONFIG_(OPENVSWITCH|INET_DIAG_DESTROY)=y' ~/kata-kernel/out/opt/kat
 
 **Ran in the first run of 2026-11-28.** The build took 6 min 24 s. Scenario 1 showed the first of the two changes in the agent of the image: a pod that runs systemd takes an exec probe. The second, a stop in seconds, shows when a pod stops, from scenario 3 on.
 
-Run the commands for `kata-containers.img` of the README, section "1. Build the guest kernel and the guest image". `KATA_SRC` is the Kata tree of step 2, which has the two agent changes.
+Run the block of the README, section "1. Build the guest kernel and the guest image", that starts with `USE_CACHE=no`. It builds `kata-containers.img`. Do not run the block before it, which sets `KATA_SRC` to a folder in the home folder and clones the Kata tree a second time. `KATA_SRC` is the Kata tree of step 2, which has the two agent changes.
 
 On arm64 run one more command of that section, from `$NVKE`:
 
@@ -416,10 +416,23 @@ kc -n kube-system exec etcd-$N -- etcdctl --endpoints=https://127.0.0.1:2379 \
 
 **Ran in the first run of 2026-11-28, on a cluster that was made again.** It was the first upgrade with a node image for 1.37.0 from the public scripts.
 
-A node runs only the version that its image carries. So build a second pair of images first. Run the second command of step 5 again, with `CAPD_KINDEST_NODE_IMAGE=cwe-capd-kindest-node:v1.37.0` in place of its image name and with `CAPD_KINDEST_NODE_TAG=v1.37.0` added. Then:
+A node runs only the version that its image carries. So build a second pair of images first. The first command of the block is the second command of step 5, with `CAPD_KINDEST_NODE_IMAGE=cwe-capd-kindest-node:v1.37.0` in place of its image name and with `CAPD_KINDEST_NODE_TAG=v1.37.0` added. The block has it in full, as the section "A second Kubernetes version" of `cluster-api-provider-podvm/node-image/README.md` has it, so it runs from a new shell too. The files of the first command of step 5 are still in `controller/.local/podvm-bundles`.
 
 ```bash
 cd $NVKE
+cd controller
+bundles="$PWD/.local/podvm-bundles"
+arch="$(go env GOARCH)"
+CAPD_KINDEST_NODE_TAG=v1.37.0 \
+CAPD_KINDEST_NODE_IMAGE=cwe-capd-kindest-node:v1.37.0 \
+CAPD_SPIRE_ATTESTATION_METHOD=joinToken \
+CAPD_NODE_AGENT_LOCAL_BUILD=true \
+SPIRE_AGENT_BUNDLE_PATH="$bundles/spire-agent.tgz" \
+CAPD_CNI_CHARTS_DEB_PATH="$bundles/nvke-cni-ovn-charts-2.4.2_2.4.2_${arch}.deb" \
+CAPD_CNI_IMAGES_DEB_PATH="$bundles/nvke-cni-ovn-images-2.4.2_2.4.2_${arch}.deb" \
+CAPD_HELM_DEB_PATH="$bundles/nke-e2e-helm.deb" \
+  bash hack/capd-kindest-node/build-image.sh
+cd ..
 BASE_IMAGE=cwe-capd-kindest-node:v1.37.0 IMAGE=podvm-node:v1.37.0 cluster-api-provider-podvm/node-image/build-image.sh
 load podvm-node:v1.37.0
 { echo 'controlPlaneKubernetesVersion: "1.37.0"'; template podvm-node:v1.37.0; } | nvkectl patch cluster podvm-example --patch-file -
@@ -450,7 +463,7 @@ kc label node <name of that worker> nvke.nvidia.com/reboot=try-1
 - **Time.** In the first run 57 s for the two new workers, 73 s for a delete with a new worker, and 12 s for a reboot. The run made the reboot request for a worker that had joined some seconds before.
 - A worker of the simulator runs the Kubernetes version of its image, v1.36.4, also after scenario 7, where `nvkectl get nodepools --cluster podvm-example` shows 1.37.0 for the new pool.
 - A lower count of a pool removes no node. Only a node delete does.
-- No product page has the label command. The label is the reboot request of NVKE.
+- The README has the label command, in its section "9. Add workers". The label is the reboot request of NVKE.
 
 ### Scenario 9, a full failure domain
 
@@ -491,7 +504,7 @@ template $NOW-x | nvkectl patch cluster podvm-example --patch-file -
 kh -n nvke-system get podvmmachines --watch
 ```
 
-- **Pass.** One machine shows the reason `FailureDomainUnavailable`, and its pod stays Pending. About 16 minutes later NVKE deletes that node and makes a new one on another kind worker. The rollout then ends with three new nodes.
+- **Pass.** One machine shows the reason `FailureDomainUnavailable`, and its pod stays Pending. The rule of NVKE is 15 minutes with that reason. Then NVKE gives up on that node, deletes it and makes a new one on another kind worker. In the runs the delete came about one minute after the 15 minutes, because NVKE first tries to reset the node, which never ran. The rollout then ends with three new nodes.
 - **It can happen two times.** The new node goes to a kind worker that already runs a control plane node. If NVKE has not yet replaced the old node of that worker, the worker is full then, and the machine for that old node waits 16 minutes too. That happened the first time, and in the one-pass run on amd64. The second time, and in the one-pass run on arm64, one wait was enough.
 - **What the status says.** The first machine can show the reason some seconds after the patch, 3 s in the one-pass run on amd64. `nvkectl get clusters` can then show `Provisioned` for the whole first wait, and `Recycling` only after the first new node joined. In that run it showed `Provisioned` for almost 19 minutes after the patch. So the status word does not say that a machine waits. Watch the machines, as the last line of the block does.
 - **What stays.** At the end one kind worker runs two control plane nodes and one runs none. NVKE avoids each worker that was full for 3 hours. The first time that left only the worker with two control plane nodes for a new node, which is full, so the next rollout did not go on. NVKE shows nothing of this, and the log of the controller is silent about it.
