@@ -57,10 +57,40 @@ controller, of the node agent or of the simulator, with its own review.
   package and pulls images, and a node of the tenant cluster pulls images.
 - About 18 Gi of memory for a cluster of three control plane nodes of 6 Gi and
   one worker, with the host cluster and the management plane. A rollout adds a
-  fourth control plane node, and with three workers the first run used 25 Gi.
-- About 85 G of disk for the builds, the images in the kind nodes and one
+  fourth control plane node, and a run with three workers used 25 Gi.
+- 87 to 92 G of disk for the builds, the images in the kind nodes and one
   cluster. The six volume places of 28 G are sparse files and held about 7 G.
-  Each more node image takes 12 to 15 G in the four kind nodes.
+  Each more node image takes 14 to 16 G in the four kind nodes. A run with a
+  second node image and three workers used 118 to 121 G at its fullest.
+- A machine of the size that ran. This page ran on one virtual machine on
+  amd64 with 64 CPUs and 251 Gi of memory, and on one machine on arm64. The
+  memory numbers above are from amd64, which used more. Each disk number is
+  the range of one run on amd64 and one run on arm64. A smaller machine never
+  ran.
+
+One way to get Go, `kind`, `kubectl`, `clusterctl` and `helm` at the versions
+of the pins, on amd64:
+
+```bash
+curl -fsSL -o go.tgz https://go.dev/dl/go1.27.4.linux-amd64.tar.gz
+tar -C <folder> -xzf go.tgz
+curl -fsSL -o kind https://kind.sigs.k8s.io/dl/v0.32.0/kind-linux-amd64
+curl -fsSL -o kubectl https://dl.k8s.io/release/v1.36.0/bin/linux/amd64/kubectl
+curl -fsSL -o clusterctl https://github.com/kubernetes-sigs/cluster-api/releases/download/v1.13.6/clusterctl-linux-amd64
+curl -fsSL -o helm.tgz https://get.helm.sh/helm-v4.2.4-linux-amd64.tar.gz
+```
+
+`<folder>` is a folder of your choice, and Go is then in `<folder>/go`. Make
+`kind`, `kubectl` and `clusterctl` runnable, take `helm` out of `helm.tgz`,
+and put the four programs and `<folder>/go/bin` on the search path.
+`make/tool-versions.mk` has the SHA-256 of `kind`, `kubectl` and `clusterctl`
+for both architectures. go.dev and get.helm.sh have the checksums of their
+files. If a pin moved, take its version in the place of the one of this
+block.
+
+On arm64 write `arm64` in the place of `amd64` in each line. The line of Go
+ran in that form on arm64. The four other lines did not run in that form. A
+run on arm64 took the same versions for arm64 from the release pages.
 
 Check the machine before the first build:
 
@@ -75,6 +105,20 @@ version, and the last line, after a note of `wget` that it does not check TLS
 certificates. With no last line, a container does not reach the
 internet, and no step of this page works.
 [Known obstacles](#known-obstacles) names two causes.
+
+The commands of this page and of the pages that it links write to these
+places outside the tree:
+
+- `~/kata-kernel`, the build of the guest kernel.
+- `~/.local/state/podvm-kind`, the guest kernel, the guest image and the
+  files of `up.sh`.
+- `/tmp/kata-out`, the output of the guest image build.
+- `~/.kube/config`, where `kind` adds the context `kind-podvm`.
+- `~/.config/nvkectl/config.yaml`, where `nvkectl` adds the site `podvm`.
+
+The commands are written for a machine where this page did not run before.
+If an earlier run left one of these folders, remove it first. The two files
+can hold the contexts and the sites of other clusters, so they stay.
 
 ## The addresses
 
