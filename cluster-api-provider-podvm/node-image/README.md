@@ -512,8 +512,13 @@ two changes for that. Neither is in a release of Kata Containers.
   container. After systemd starts, that cgroup has child cgroups with
   controllers, and the kernel refuses a process there with `EBUSY`. Without the
   change `kubectl exec` fails. The readiness probe of the provider is an exec
-  probe, so no control plane pod gets ready. Kata Containers pull request 13627
-  has such a change.
+  probe, so no control plane pod gets ready. The change is Kata Containers pull
+  request 13627 with one difference, an absolute path of the child cgroup in
+  the call to systemd. It is not the pull request as it stands.
+
+That makes two changes of the agent, kill and exec, and each is one commit. A
+guest on arm64 needs no change of the agent more. It finds a block volume
+because it boots with ACPI, see [Kata on arm64](#kata-on-arm64).
 
 ## What is not covered
 
