@@ -263,6 +263,7 @@ step_sim() {
     export NICO_SIM_LISTEN_ADDR="${gateway}:${NICO_SIM_PORT}" NICO_SIM_DB_PATH="${STATE_DIR}/nico-sim/nico-sim.db"
     export NICO_SIM_FILES_DIR="${STATE_DIR}/nico-sim/files" NICO_SIM_SEED_PATH="${sim}/internal/seed/default-seed.yaml"
     export NICO_VMS_VM_BACKEND=mock NICO_VMS_BGP_ENABLED=false NICO_VMS_CONSOLE_SSH_PORT=-1
+    # The range of the mock backend of the simulator, which makes no network. So README.md does not list it.
     export NICO_VMS_BRIDGE_CIDR="${NICO_VMS_BRIDGE_CIDR:-172.30.0.0/24}"
     export NICO_CONTAINERS_ENABLED=true NICO_CONTAINERS_REQUIRE_HEALTHY=true
     export NICO_CONTAINERS_NODE_NETWORK="${NODE_NETWORK}" NICO_CONTAINERS_SPIRE_ATTESTATION_METHOD=joinToken
