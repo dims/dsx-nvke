@@ -417,7 +417,7 @@ load podvm-node:v1.37.0
 - **Pass.** NVKE replaces each control plane node. `kc get nodes` shows `v1.37.0` on the three control plane nodes, and the cluster is `Provisioned`. The worker keeps its version.
 - **Time.** In the first run the two image builds took 44 s and 24 s, the load 2 min 3 s, and the upgrade 12 min 44 s. A second run, with the fix of the gate around the last upgrade step, took 13 min 5 s.
 - The loop of scenario 5 on the API had 740 of 742 calls with an answer at the first run. Two calls failed within 6 s, when NVKE ran the last upgrade step on the newest node and its etcd started again. The node agent now takes the node out of the shared address for that step. The second run had 768 of 768 calls with an answer.
-- A load of a second node image takes about 12 GB of disk in the four kind nodes.
+- A load of a second node image takes 12 to 15 GB of disk in the four kind nodes.
 
 ### Scenario 9, workers from the simulator
 
