@@ -652,9 +652,9 @@ provider in the form of this page shows these:
 One restart of the container `node` in place ran, on arm64 with a guest that
 boots with ACPI. The container of a control plane node ended after a reboot in
 the node. The kubelet started it again in the same pod, and the node was Ready
-117 s after the reboot. The README of the node image has the rest, in its part
-"Kata on arm64". Its path is
-`cluster-api-provider-podvm/node-image/README.md`.
+117 s after the reboot.
+[Kata on arm64](node-image/README.md#kata-on-arm64) in the README of the node
+image has the rest.
 
 ## Use with the NVKE controller
 
@@ -1061,10 +1061,11 @@ behavior is absent.
   with ACPI, and a node image that waits for a right clock. With a device
   tree, the default there, the guest gets no event for a block volume, and a
   pod with one does not start. A guest with ACPI has no RTC, so its clock is
-  wrong in the first seconds after its boot. The README of the node image
-  describes the two changes of the agent, the kernel parameters for ACPI and
-  the wait for the clock. Its path is
-  `cluster-api-provider-podvm/node-image/README.md`.
+  wrong in the first seconds after its boot.
+  [The Kata agent](node-image/README.md#the-kata-agent) in the README of the
+  node image describes the two changes of the agent, and
+  [Kata on arm64](node-image/README.md#kata-on-arm64) has the kernel
+  parameters for ACPI and the wait for the clock.
 - Multus, and a NetworkAttachmentDefinition that takes the address and the
   hardware address from the pod annotation. See
   [The node network](#the-node-network).
@@ -1247,10 +1248,8 @@ cluster.
 | A cluster is provisioned, each node is Ready, and pods on two nodes do not reach each other | The NVKE controller does not check the pod network between the nodes. The guest kernel has no Open vSwitch or no Geneve, or the node network does not connect the nodes with no address translation | Run the check of [Check the pod network after a create](#check-the-pod-network-after-a-create) after each create. Then check the guest kernel and [The node network](#the-node-network) |
 | A reboot request takes about 30 minutes | The NVKE controller tries a reboot in the guest first. That is a restart of the container in place, so the virtual machine stays and the boot ID does not change | Turn that reboot off, see [What the NVKE controller needs](#what-the-nvke-controller-needs) |
 
-The README of the node image has the causes on the Kata side and the settings
-of the handler and of the RuntimeClass. Its path is
-`cluster-api-provider-podvm/node-image/README.md`, in a tree that has the node
-image.
+[The README of the node image](node-image/README.md) has the causes on the
+Kata side and the settings of the handler and of the RuntimeClass.
 
 ## Regenerating
 
