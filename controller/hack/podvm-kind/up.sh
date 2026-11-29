@@ -43,6 +43,10 @@ POD_NAMESPACE="${POD_NAMESPACE:-podvm-clusters}"
 PLACES_PER_NODE="${PLACES_PER_NODE:-2}"
 
 KATA_VERSION="${KATA_VERSION:-4.4.0}"
+# The kata-deploy image of arm64, which kata-deploy-image.sh builds. That
+# script has the same default, and kata-deploy-values-arm64.yaml names the
+# image, so a change here is a change there.
+KATA_DEPLOY_IMAGE="${KATA_DEPLOY_IMAGE:-podvm-kata-deploy:${KATA_VERSION}}"
 METALLB_VERSION="${METALLB_VERSION:-0.16.2}"
 MULTUS_VERSION="${MULTUS_VERSION:-v4.3.2}"
 CNI_PLUGINS_VERSION="${CNI_PLUGINS_VERSION:-v1.10.0}"
@@ -158,7 +162,15 @@ step_multus() {
 }
 
 step_kata() {
-  local node file
+  local node file values=(--values "${HERE}/kata-deploy-values.yaml")
+  # The kata-deploy image of Kata has the Cloud Hypervisor configuration of the
+  # Rust runtime for amd64 only. On arm64 the chart takes the image that
+  # kata-deploy-image.sh builds, which has it.
+  if [[ "$(go_arch)" == arm64 ]]; then
+    values+=(--values "${HERE}/kata-deploy-values-arm64.yaml")
+    docker image inspect "${KATA_DEPLOY_IMAGE}" >/dev/null 2>&1 \
+      || die "no image ${KATA_DEPLOY_IMAGE}: README.md says how to build it with kata-deploy-image.sh"
+  fi
   for file in vmlinux kata-containers.img; do
     [[ -s "${KATA_GUEST_DIR}/${file}" ]] || die "no ${KATA_GUEST_DIR}/${file}: README.md says how to build it"
   done
@@ -168,11 +180,16 @@ step_kata() {
     for file in vmlinux kata-containers.img; do
       docker cp -q "${KATA_GUEST_DIR}/${file}" "${node}:/opt/kata-podvm/${file}"
     done
+    if [[ "$(go_arch)" == arm64 ]]; then
+      log "${node}: the image ${KATA_DEPLOY_IMAGE}"
+      docker save --platform linux/arm64 "${KATA_DEPLOY_IMAGE}" \
+        | docker exec -i "${node}" ctr -n k8s.io images import --digests - >/dev/null
+    fi
   done
   log "Kata Containers ${KATA_VERSION}"
   helm --kube-context "kind-${KIND_CLUSTER_NAME}" upgrade --install kata-deploy \
     oci://ghcr.io/kata-containers/kata-deploy-charts/kata-deploy --version "${KATA_VERSION}" \
-    --namespace kube-system --values "${HERE}/kata-deploy-values.yaml" --wait --timeout 15m
+    --namespace kube-system "${values[@]}" --wait --timeout 15m
 }
 
 step_metallb() {
