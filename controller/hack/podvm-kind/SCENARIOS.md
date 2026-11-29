@@ -77,6 +77,11 @@ with the machine template for one node image. The values of the patch are those
 of `cli/examples/podvm-cluster.yaml`, so only the image changes. `load` puts an
 image into the kind nodes.
 
+The scenarios pull three images that the README does not. They are
+`registry.k8s.io/e2e-test-images/agnhost:2.47` in scenario 2,
+`kindest/node:v1.37.0` in scenario 7 and `registry.k8s.io/pause:3.10` in
+scenario 9.
+
 ## The order of the scenarios
 
 Run the scenarios on one cluster, in the order of this page. Scenario 1 makes
