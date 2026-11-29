@@ -1,0 +1,26 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+# What differs on arm64 from kata-deploy-values.yaml. up.sh gives the chart
+# this file after that one when the machine is arm64.
+#
+# Kata Containers 4.4.0 has Cloud Hypervisor and a Rust runtime that drives it
+# on arm64 too. Two things are missing there: its kata-deploy image has no
+# configuration-clh-runtime-rs.toml, and its chart lists the shim
+# clh-runtime-rs for amd64 only. So the chart takes the image that
+# kata-deploy-image.sh builds, which is the image of Kata with that one file
+# more, and the shim counts for arm64 too. up.sh loads the image into the kind
+# nodes, so no registry has it.
+#
+# The custom runtime kata-podvm is the one of kata-deploy-values.yaml, with no
+# change. This file can go when a Kata release has that configuration for
+# arm64.
+imagePullPolicy: IfNotPresent
+image:
+  reference: docker.io/library/podvm-kata-deploy
+  tag: "4.4.0"
+shims:
+  clh-runtime-rs:
+    supportedArches:
+      - amd64
+      - arm64
