@@ -161,6 +161,12 @@ installable by `clusterctl`. It owns the `ProvisionedCluster` and
 `ProvisionedHostClaim` types, and it reconciles hosts that NVKE has already
 provisioned so that Cluster API can bootstrap them.
 
+The pod VM provider under `cluster-api-provider-podvm/` has the same form: a
+`manager` binary with its own container image, kustomize configuration and
+`metadata.yaml`. It owns the `PodVMCluster`, `PodVMMachine` and
+`PodVMMachineTemplate` types, and it runs each machine as a Kata pod of the
+host cluster. It is not part of a release, and no workflow publishes its image.
+
 ### Machine agent connectivity
 
 When creating or reapplying a Machine, NVKE publishes the node's persisted
