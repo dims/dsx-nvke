@@ -11,6 +11,9 @@
 #   - the host cluster of controller/hack/podvm-kind, with the provider and the
 #     controller/deploy/podvm-e2e deploy path installed. Its README has the run.
 #   - nvkectl config set-site --url http://localhost:8080 --kubeconfig <file>
+#   - an NVKE tree whose cluster request has the field controlPlaneEndpoint.
+#     nvkectl takes no field that the request type does not have, so with a
+#     tree that lacks the field it refuses this file.
 #
 # The addresses, the runtime class, the storage class and the pod namespace are
 # the ones that controller/hack/podvm-kind/up.sh makes. The UUIDs are
