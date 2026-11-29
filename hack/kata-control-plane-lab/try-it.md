@@ -2,10 +2,12 @@
 
 State of 2026-11-29. The guide uses two public branches:
 
-- `integration/control-plane-kata-pods` of `https://github.com/dims/dsx-nvke`, at [`e2a52db8e`](https://github.com/dims/dsx-nvke/commit/e2a52db8ed03db66a4c31f88310758688544cbb0)
+- `integration/control-plane-kata-pods` of `https://github.com/dims/dsx-nvke`, at [`f66545d0b`](https://github.com/dims/dsx-nvke/commit/f66545d0b2dcb8753a4dedea6aae4ee1d3a73d3a)
 - `integration/control-plane-kata-pods` of `https://github.com/dims/kata-containers`, at [`264bac84b`](https://github.com/dims/kata-containers/commit/264bac84bd50406e1f4d7e9c4e01ae65eb4edf43)
 
-**The whole guide passed in one pass on amd64 and on arm64, on 2026-11-29, from the tested pair: the NVKE commit [`4271f80f1`](https://github.com/dims/dsx-nvke/commit/4271f80f138243904d501fb6762d80c7fc94d063) and the Kata commit of the first lines.** The NVKE commit of the first lines differs from [`4271f80f1`](https://github.com/dims/dsx-nvke/commit/4271f80f138243904d501fb6762d80c7fc94d063) in six markdown files and in no other file, and no run used it yet. [`4271f80f1`](https://github.com/dims/dsx-nvke/commit/4271f80f138243904d501fb6762d80c7fc94d063) stays on the fork as the branch `lab/integration-pr-2280`. Each run started from fresh clones and a clean machine: steps 1 to 13, the ten scenarios in the order of this guide and the clean up, each at its first try, with no change of a file of the product and no step by hand. On amd64 it took 2 hours, 7 minutes and 3 seconds from the first clone to the end of the clean up. On arm64 it took 2 hours, 32 minutes and 5 seconds. In scenario 9 the wait came two times on amd64 and three times on arm64, and each wait ended with a move of the node, as the pass rule of the scenario says. On arm64 no call of the loop on the API failed in the scenarios, in 4,495 calls. On amd64 2 of 5,100 calls failed, both in the upgrade. So each step and each scenario passed in one pass on both machines, but for one line of the pass rule of scenario 7 on amd64: the loop printed `FAIL` two times in the 760 calls of the upgrade. That line was not in this guide when the two runs ran. It is in the scenarios page of the tree, and in this guide now. Scenario 7 and "Known obstacles" say what is known of the cause. Two things differ between those two runs and this guide. The clone line of step 2 had the name of the work branch then. And the commit of the first lines has six markdown files in a newer form than the tested commit.
+**The whole guide passed in one pass on amd64 and on arm64, on 2026-11-29, from the tested pair: the NVKE commit [`4271f80f1`](https://github.com/dims/dsx-nvke/commit/4271f80f138243904d501fb6762d80c7fc94d063) and the Kata commit of the first lines.** Each run started from fresh clones and a clean machine: steps 1 to 13, the ten scenarios in the order of this guide and the clean up, each at its first try, with no change of a file of the product and no step by hand. On amd64 it took 2 hours, 7 minutes and 3 seconds from the first clone to the end of the clean up. On arm64 it took 2 hours, 32 minutes and 5 seconds. In scenario 9 the wait came two times on amd64 and three times on arm64, and each wait ended with a move of the node, as the pass rule of the scenario says. On arm64 no call of the loop on the API failed in the scenarios, in 4,495 calls. On amd64 2 of 5,100 calls failed, both in the upgrade. So each step and each scenario passed in one pass on both machines, but for one line of the pass rule of scenario 7 on amd64: the loop printed `FAIL` two times in the 760 calls of the upgrade. That line was not in this guide when the two runs ran. It is in the scenarios page of the tree, and in this guide now. Scenario 7 and "Known obstacles" say what is known of the cause.
+
+**Which commits ran.** Both passes ran the NVKE commit [`4271f80f1`](https://github.com/dims/dsx-nvke/commit/4271f80f138243904d501fb6762d80c7fc94d063), which stays on the fork as the branch `lab/integration-pr-2280`. After them two fresh readers ran the NVKE commit [`e2a52db8e`](https://github.com/dims/dsx-nvke/commit/e2a52db8ed03db66a4c31f88310758688544cbb0), which stays on the fork as the branch `lab/integration-fresh-readers-e2a52db8e`. A fresh reader was a new agent with no knowledge of this work. It got the public NVKE branch and one machine, and it read the pages of the tree and not this guide. One reader ran on arm64 and one on amd64, on 2026-11-29. Each did the set up, the ten scenarios in their order and the clean up from the pages alone, and no command of the pages failed. So a reader with only the public branch can do the set up and the ten scenarios on both architectures. The limits of those two runs: on arm64 the tools were on the machine before the run. On amd64 the firewall of the machine was open for the Docker bridges before the run, so the first point of "Known obstacles" did not show. And on amd64 the same line of scenario 7 did not hold, with one `FAIL` in 741 calls. The NVKE commit of the first lines differs from [`4271f80f1`](https://github.com/dims/dsx-nvke/commit/4271f80f138243904d501fb6762d80c7fc94d063) in 8 markdown files and in no other file, and from [`e2a52db8e`](https://github.com/dims/dsx-nvke/commit/e2a52db8ed03db66a4c31f88310758688544cbb0) in 7 markdown files and in no other file. No run used the commit of the first lines, and no build and no test ran again for it. Of the command blocks of this guide, three did not run in the two passes in the form of now. The last command of the block of scenario 9, which prints the reason of each machine, ran in the run of the reader on arm64 and in no run on amd64. The download lines of the tools in "What you need" ran in the run of the reader on amd64, and on arm64 only the line of Go ran in that form. And the clone line of step 2 had the name of the work branch in the two passes.
 
 **On arm64 the guest boots with ACPI.** The node image waits for a right clock there before systemd starts, and the Kata agent needs its two changes and no third one for arm64. The pass on arm64 of the first paragraph had this form. "On arm64" has the facts and one limit.
 
@@ -26,10 +28,36 @@ State of 2026-11-29. The guide uses two public branches:
 - One Linux machine on amd64 or arm64 with `/dev/kvm`. In a virtual machine, nested virtualization must be on. Each step and each scenario passed on amd64 and on arm64. The tested path is Cloud Hypervisor on both. "On arm64" has what differs there and what ran.
 - 16 CPUs, 48 GB of memory and 130 GB of free disk. The first run, on a machine with 64 CPUs, measured both. Memory: 18 GB for Part 1 with a cluster of three control plane nodes and one worker, and 25 GB at the highest point, a rollout with three workers. Disk: 87 to 92 GB for Part 1 and the first cluster, and 118 to 121 GB at the fullest, in scenario 9, with the second image pair of scenario 7 and the workers of scenario 8. Each of the two ranges is from two earlier one-pass runs, one on amd64 and one on arm64. The pass on arm64 from the tested pair measured 121.5 GB at the fullest. The first run measured about 110 GB at the fullest. The one-pass run on amd64 measured 86.9 GB for Part 1 and the first cluster and 117.6 GB at the fullest, and 25.4 GB of memory above the machine with nothing of the run. The one-pass run on arm64 measured 92.3 GB and 121.3 GB of disk above its start, and 22 GB of memory above the machine with nothing of the run. Each is under the 130 GB of free disk and the 48 GB of memory of this line. A smaller machine never ran.
 - `sudo` rights, for `modprobe`, `sysctl` and `losetup`.
-- Docker 28 or newer with `buildx`. A container must reach the internet. The user of the run must be able to call `docker` with no `sudo`.
-- `git`, `make`, a C compiler, `python3`, `curl`, `jq`, `tar` with `zstd`, Go 1.27, `kind`, `kubectl`, `helm`, `clusterctl`, and for the kernel build `yq`, `flex`, `bison`, `patch` and the headers of `libelf`.
+- Docker 28 or newer with `buildx`. A container must reach the internet. The user of the run must be able to call `docker` with no `sudo`. On Ubuntu 24.04 the packages `docker.io` and `docker-buildx` give the Docker of the image builds.
+- `git`, `make`, a C compiler, `python3`, `curl`, `jq`, `tar` with `zstd`, Go 1.27, `kind`, `kubectl`, `helm`, `clusterctl`, and for the kernel build `yq`, `flex`, `bison`, `patch` and the headers of `libelf`. On Ubuntu 24.04 the packages `flex`, `bison` and `libelf-dev` give three of the tools of the kernel build. The package `yq` of Ubuntu 24.04 is another program than the one that the kernel build of Kata calls. Kata installs the `yq` of `github.com/mikefarah/yq` with its script `ci/install_yq.sh`, into `$GOPATH/bin`, which is `~/go/bin` by default. Put that folder on the search path.
 - The NVKE tree pins the versions that it is tested with: `kind`, `kubectl`, `helm` and Cluster API (for `clusterctl`) in `make/tool-versions.mk`, and Go in `go.work`. The first run used these versions.
 - No account and no secret. Each input is public.
+
+One way to get Go, `kind`, `kubectl`, `clusterctl` and `helm` at the versions of the pins, on amd64:
+
+```bash
+curl -fsSL -o go.tgz https://go.dev/dl/go1.27.4.linux-amd64.tar.gz
+tar -C <folder> -xzf go.tgz
+curl -fsSL -o kind https://kind.sigs.k8s.io/dl/v0.32.0/kind-linux-amd64
+curl -fsSL -o kubectl https://dl.k8s.io/release/v1.36.0/bin/linux/amd64/kubectl
+curl -fsSL -o clusterctl https://github.com/kubernetes-sigs/cluster-api/releases/download/v1.13.6/clusterctl-linux-amd64
+curl -fsSL -o helm.tgz https://get.helm.sh/helm-v4.2.4-linux-amd64.tar.gz
+```
+
+`<folder>` is a folder of your choice, and Go is then in `<folder>/go`. Make `kind`, `kubectl` and `clusterctl` runnable, take `helm` out of `helm.tgz`, and put the four programs and `<folder>/go/bin` on the search path. `make/tool-versions.mk` of the NVKE tree has the SHA-256 of `kind`, `kubectl` and `clusterctl` for both architectures. go.dev and get.helm.sh have the checksums of their files. If a pin moved, take its version in the place of the one of this block.
+
+On arm64 write `arm64` in the place of `amd64` in each line. The line of Go ran in that form on arm64. The four other lines did not run in that form. A run on arm64 took the same versions for arm64 from the release pages.
+
+The commands of this guide write to these places outside the two trees:
+
+- `~/podvm-try`, the two trees and the files of the scenarios.
+- `~/kata-kernel`, the build of the guest kernel.
+- `~/.local/state/podvm-kind`, the guest kernel, the guest image and the files of `up.sh`.
+- `/tmp/kata-out`, the output of the guest image build.
+- `~/.kube/config`, where `kind` adds the context `kind-podvm`.
+- `~/.config/nvkectl/config.yaml`, where `nvkectl` adds the site `podvm`.
+
+The commands are written for a machine where this guide did not run before. If an earlier run left one of these folders, remove it first. The two files can hold the contexts and the sites of other clusters, so they stay. The README of the tree clones the Kata tree to `~/kata-containers`. This guide has it in `~/podvm-try`, from step 2.
 
 ## On arm64
 
@@ -85,7 +113,7 @@ docker version --format '{{.Server.Version}}' && docker buildx version
 docker run --rm busybox:1.36 wget -q -O /dev/null https://github.com && echo "a container reaches the internet"
 ```
 
-- **See.** The device, a Docker version of 28 or more, a `buildx` version, and the last line.
+- **See.** The device, a Docker version of 28 or more, a `buildx` version, and the last line, after a note of `wget` that it does not check TLS certificates.
 - **If not.** Read "Known obstacles" at the end before you go on.
 
 ### 2. Get the two trees
@@ -234,7 +262,7 @@ kh get clusterrole nvke-controller-podvm
 ```
 
 - **See.** The five releases of this step with the status `deployed`: `postgresql`, `spire-crds`, `temporal`, `spire` and `nvke-controller`. The list also has the four releases of the steps before. A controller pod that runs. The ClusterRole.
-- From this step on `kh get pv` prints 13 lines: the twelve volumes of the class `podvm-block`, and one volume of the class `standard`, which the SPIRE server of the host cluster holds.
+- From this step on `kh get pv` prints 13 volumes under one header line: the twelve volumes of the class `podvm-block`, and one volume of the class `standard`, which the SPIRE server of the host cluster holds.
 - **If not.** The script prints the item that failed. `kh get pods --all-namespaces | grep -v -E 'Running|Completed'` shows what does not start.
 
 ### 13. Point nvkectl at the API
@@ -251,11 +279,12 @@ curl -s -o /dev/null -w '%{http_code}\n' -H "Authorization: Bearer $TOKEN" "$API
 ```
 
 - **See.** An empty list from `nvkectl`, with no authentication error, and `200` from `curl`.
+- **If not.** Look at the port forward of the README, section 7. It must still run, and `API_PORT` must be its local port. The port forward is a background job of the shell that started it, and "Clean up" says how to stop it.
 - `nvkectl` gets its own token. `curl` needs `$TOKEN`. A token lasts one hour, so make a new one when a call answers `401`.
 
 ## Part 2, scenarios
 
-Run them on one cluster, in the order of this guide, from 1 to 10. Scenario 9 comes last before the delete, because NVKE keeps a mark on a kind worker that was full for 3 hours after it, and a later rollout of the control plane can have more waits in that time. Each one names its pass rule. The numbers are those of the scenarios page of the repository, `controller/hack/podvm-kind/SCENARIOS.md`, which the NVKE branch of this guide has since 2026-11-29. Run reports from before 2026-11-29 01:30 use 8 for the upgrade, 9 for the workers and 7 for the full failure domain.
+Run them on one cluster, in the order of this guide, from 1 to 10. Scenario 9 comes last before the delete, because NVKE keeps a mark on a kind worker that was full for 3 hours after it, and a later rollout of the control plane can have more waits in that time. Scenarios 4 to 7 each replace control plane nodes, so they come before it. Each one names its pass rule. The numbers are those of the scenarios page of the repository, `controller/hack/podvm-kind/SCENARIOS.md`, which the NVKE branch of this guide has since 2026-11-29. Run reports from before 2026-11-29 01:30 use 8 for the upgrade, 9 for the workers and 7 for the full failure domain.
 
 Three helpers for the scenarios:
 
@@ -283,7 +312,9 @@ load() { for n in $(kind get nodes --name podvm); do
   docker save --platform "linux/$(go env GOARCH)" "$1" | docker exec -i "$n" ctr -n k8s.io images import --digests -; done; }
 ```
 
-`nodes` lists each node of the cluster with its ID. `template` prints a patch with the machine template for one node image. `load` puts an image into the kind nodes.
+`nodes` lists each node of the cluster with its ID. `template` prints a patch with the machine template for one node image. The values of the patch are those of `cli/examples/podvm-cluster.yaml`, so only the image changes. `load` puts an image into the kind nodes.
+
+The scenarios pull three images that Part 1 does not. They are `registry.k8s.io/e2e-test-images/agnhost:2.47` in scenario 2, `kindest/node:v1.37.0` in scenario 7 and `registry.k8s.io/pause:3.10` in scenario 9.
 
 ### Scenario 1, one request makes the cluster
 
@@ -298,9 +329,11 @@ nvkectl get kubeconfig podvm-example --output-file $TRY/podvm-example.kubeconfig
 kc get nodes -o wide
 ```
 
-- **Pass.** The Service `podvm-example-control-plane` has the external address `172.28.255.220`. Three pods run, each on another kind worker. The cluster has the status `Provisioned`. `kc get nodes` shows three control plane nodes and one worker, each Ready. No other step by hand. The status `Provisioned` comes when the first control plane node is up. The other nodes join after that, so run the last command again until it shows four nodes.
+Wait for the status `Provisioned` before the last two commands. The status comes when the first control plane node is up. The other nodes join after that, so run the last command again until it shows four nodes.
+
+- **Pass.** The Service `podvm-example-control-plane` has the external address `172.28.255.220`. Three pods run, each on another kind worker. The cluster has the status `Provisioned`. `kc get nodes` shows three control plane nodes and one worker, each Ready. No other step by hand is necessary.
 - **Time.** In the first run the Service had its address after 11 s, the status `Provisioned` came after 3 min 29 s, and the last of the four nodes was Ready after 5 min 37 s. Two more clusters in the same run took 12 s, 3 min 21 s and 5 min 12 s, and 11 s, 3 min 26 s and 6 min 7 s.
-- **If not.** `kh -n nvke-system get podvmclusters,podvmmachines` shows the reason of the provider. For a pod that stays Pending, run `kh -n podvm-clusters describe pod <name>`. For a node that does not join, read `kh -n nvke-controller logs deployment/nvke-controller`.
+- **If not.** `kh get podvmmachines --all-namespaces -o custom-columns='NAME:.metadata.name,POD:.status.podName,REASON:.status.conditions[?(@.type=="Ready")].reason'` shows the reason of the provider for each machine. For a pod that stays Pending, run `kh -n podvm-clusters describe pod <name>`. For a node that does not join, read `kh -n nvke-controller logs deployment/nvke-controller`.
 
 ### Scenario 2, pod traffic between the nodes
 
@@ -336,7 +369,7 @@ for p in $(kc get pods -l app=web -o name); do
 done
 ```
 
-- **Pass.** With four nodes: 16 lines for the pods and 4 lines for the Service, each with `ok`. The Service lines also prove the name service.
+- **Pass.** With four nodes, 16 lines for the pods and 4 lines for the Service, each with `ok`. The Service lines also prove the name service.
 - **If not.** Lines that fail only between a control plane node and the worker mean that the tunnels of the pod network do not work between the two.
 
 ### Scenario 3, a lost pod comes back
@@ -350,11 +383,14 @@ kh -n podvm-clusters delete $POD
 kh -n podvm-clusters get pods -o wide --watch
 ```
 
-- **Pass.** A new pod comes with the same name, on the same kind worker. Its node is Ready again in `kc get nodes -o wide`, with the same name and the same address. No request to NVKE.
+The last command runs until Ctrl-C.
+
+- **Pass.** A new pod comes with the same name, on the same kind worker. Its node is Ready again in `kc get nodes -o wide`, with the same name and the same address. No request to NVKE is necessary.
+- **If not.** The command with `custom-columns` of the "If not" of scenario 1 shows the reason of the provider for each machine, and `kh -n podvm-clusters describe pod <name>` names the fault of a pod that stays Pending. The provider README, section "A lost pod and a reboot", says what the provider does.
 
 ### Scenario 4, replace a control plane node
 
-**Ran in the first run of 2026-11-28.** The oldest control plane node is the first line of `kc get nodes --sort-by=.metadata.creationTimestamp`.
+**Ran in the first run of 2026-11-28.** `nvkectl` has no node command, so the delete is a direct call of the API. The oldest control plane node is the first line of `kc get nodes --sort-by=.metadata.creationTimestamp`, and `nodes` has its ID.
 
 ```bash
 nvkectl patch cluster podvm-example --patch 'controlPlaneConfig: {desiredCount: 4}'
@@ -364,8 +400,9 @@ nodes                                        # wait: the old node is gone, a new
 nvkectl patch cluster podvm-example --patch 'controlPlaneConfig: {desiredCount: 3}'
 ```
 
-- **Pass.** After the DELETE a new control plane node joins, and NVKE does it alone. At the end `kc get nodes` shows three control plane nodes that are Ready. Some minutes later `kh get pv` shows no volume with the status `Released`.
-- **Why 4 first.** NVKE refuses the delete of a control plane node while only three are joined.
+- **Pass.** After the `DELETE` a new control plane node joins, and NVKE does it alone. At the end `kc get nodes` shows three control plane nodes that are Ready. Some minutes later `kh get pv` shows no volume with the status `Released`.
+- **Why 4 first.** NVKE refuses the delete of a control plane node while only three are joined. The `DELETE` call prints nothing, and NVKE answers 202.
+- **If not.** For a node that does not join, read `kh -n nvke-controller logs deployment/nvke-controller`. The provider README, section "Replace one node", has the rules of this request.
 - **Time.** In the first run the fourth node took 2 min 21 s, and the new node after the delete 4 min 15 s. After the last patch NVKE removed one node in 73 s. The volumes of each removed node were `Available` again in under 30 s.
 
 ### Scenario 5, roll the control plane to a new image
@@ -383,7 +420,8 @@ In a second shell, call the API of the new cluster each second until the rollout
 while sleep 1; do kc get --raw /readyz --request-timeout=3s >/dev/null && echo ok || echo FAIL; done
 ```
 
-- **Pass.** NVKE replaces the three control plane nodes one after the other. `kh -n podvm-clusters get pods -o jsonpath='{.items[*].spec.containers[0].image}'` shows the new tag three times. The loop prints no `FAIL`. The status of the cluster is `Provisioned` for about one to two and a half minutes after the patch, and `Recycling` from then to the end of the rollout.
+- **Pass.** NVKE replaces the three control plane nodes one after the other. `kh -n podvm-clusters get pods -o jsonpath='{.items[*].spec.containers[0].image}'` shows the new tag three times. The loop prints no `FAIL`. The status of the cluster is `Provisioned` for about the first one to two and a half minutes after the patch, and `Recycling` from then to the end of the rollout.
+- **If not.** The command with `custom-columns` of the "If not" of scenario 1 shows the reason of the provider for each machine.
 - **Time.** In the first run the rollout took 10 min 30 s, and 620 of 620 calls had an answer. The status `Provisioned` lasted about 145 s after the patch in the pass on amd64 from the tested pair, and 79 s in the pass on arm64. In an earlier one-pass run on amd64 it lasted 94 s.
 - The provider README, section "Roll to a new image", has the rules of this request.
 
@@ -397,11 +435,13 @@ nvkectl get clusters podvm-example
 nvkectl get clusters podvm-example -o yaml | grep etcdEncrypted
 ```
 
-- **Pass.** The status goes to `Updating` and back to `Provisioned`. Then `etcdEncrypted` is `true`, and each node is Ready. Then run the patch of scenario 5 with the tag `podvm-node:local`: a control plane node must still join after encryption. The rollout after it ends with three new control plane nodes. The last block of this scenario prints `k8s:enc:secretbox:v1:`, and `kc get secret enc-check -o jsonpath='{.data.k}' | base64 -d` still prints `v`. This is the pass rule of the scenarios page of the tree. The first run used another tag for it, because its cluster was new and ran `podvm-node:local`.
-- **If not.** If the status stays `Updating` for more than 10 minutes, search the log of the controller: `kh -n nvke-controller logs deployment/nvke-controller --since=5m | grep 'Activity error'` shows the reason.
-- **Time.** In the first run the change took 6 min 58 s, and the rollout after it 10 min 26 s. The loop of scenario 5 on the API had an answer to each call in both.
+When the status is `Provisioned` again, roll the control plane with the patch of scenario 5 and the tag `podvm-node:local`. A control plane node must still join after encryption:
 
-To see that a new Secret is stored encrypted, read it from etcd:
+```bash
+template podvm-node:local | nvkectl patch cluster podvm-example --patch-file -
+```
+
+To see that a new Secret is stored encrypted, read it from etcd after the rollout has ended:
 
 ```bash
 kc create secret generic enc-check --from-literal=k=v
@@ -411,13 +451,15 @@ kc -n kube-system exec etcd-$N -- etcdctl --endpoints=https://127.0.0.1:2379 \
   get /registry/secrets/default/enc-check --print-value-only | head -c 21; echo
 ```
 
-- **See.** `k8s:enc:secretbox:v1:`. `kc get secret enc-check -o jsonpath='{.data.k}' | base64 -d` still prints `v`.
+- **Pass.** The status goes to `Updating` and back to `Provisioned`. Then `etcdEncrypted` is `true`, and each node is Ready. The rollout after it ends with three new control plane nodes. The last block prints `k8s:enc:secretbox:v1:`, and `kc get secret enc-check -o jsonpath='{.data.k}' | base64 -d` still prints `v`. This is the pass rule of the scenarios page of the tree.
+- **If not.** If the status stays `Updating` for more than 10 minutes, search the log of the controller: `kh -n nvke-controller logs deployment/nvke-controller --since=5m | grep 'Activity error'` shows the reason. A line `node agent version "<commit>" on control-plane node <name> is older than required version 0.1.26` means that the tree had no version tag at the build of the base image. The status then goes to `UpdateFailed` after 30 minutes, and `etcdEncrypted` stays `false`. "Known obstacles" has that case.
+- **Time.** In the first run the change took 6 min 58 s, and the rollout after it 10 min 26 s. The first run used another tag for the rollout, because its cluster was new and ran `podvm-node:local`. The loop of scenario 5 on the API had an answer to each call in both.
 
 ### Scenario 7, upgrade the Kubernetes version
 
 **Ran in the first run of 2026-11-28, on a cluster that was made again.** It was the first upgrade with a node image for 1.37.0 from the public scripts.
 
-A node runs only the version that its image carries. So build a second pair of images first. The first command of the block is the second command of step 5, with `CAPD_KINDEST_NODE_IMAGE=cwe-capd-kindest-node:v1.37.0` in place of its image name and with `CAPD_KINDEST_NODE_TAG=v1.37.0` added. The block has it in full, as the section "A second Kubernetes version" of `cluster-api-provider-podvm/node-image/README.md` has it, so it runs from a new shell too. The files of the first command of step 5 are still in `controller/.local/podvm-bundles`.
+A node runs only the version that its image carries. So build a second pair of images first. The first command of the block is the second command of step 5, with `CAPD_KINDEST_NODE_IMAGE=cwe-capd-kindest-node:v1.37.0` in place of its image name and with `CAPD_KINDEST_NODE_TAG=v1.37.0` added. The block has it in full, as the section "A second Kubernetes version" of `cluster-api-provider-podvm/node-image/README.md` has it, so it runs from a new shell too. The files of the first command of step 5 are still in `controller/.local/podvm-bundles`. If the loop of scenario 5 does not run any more, start it again in a second shell before the block.
 
 ```bash
 cd $NVKE
@@ -439,9 +481,10 @@ load podvm-node:v1.37.0
 { echo 'controlPlaneKubernetesVersion: "1.37.0"'; template podvm-node:v1.37.0; } | nvkectl patch cluster podvm-example --patch-file -
 ```
 
-- **Pass.** NVKE replaces each control plane node. `kc get nodes` shows `v1.37.0` on the three control plane nodes, and the cluster is `Provisioned`. The worker keeps its version. The loop of scenario 5 prints no `FAIL` during the upgrade, so start that loop in a second shell before the patch. In one run on amd64 it printed `FAIL` two times in 760 calls, at a time when etcd was slow on the one disk of the machine. "Known obstacles" has that case. This is the pass rule of the scenarios page of the tree.
+- **Pass.** NVKE replaces each control plane node. `kc get nodes` shows `v1.37.0` on the three control plane nodes, and the cluster is `Provisioned`. The worker keeps its version. The loop of scenario 5 prints no `FAIL` during the upgrade. In three of four runs on amd64 it printed `FAIL` one or two times in 741 to 807 calls, each time when etcd was slow on the one disk of the machine. No run on arm64 had one. "Known obstacles" has that case. This is the pass rule of the scenarios page of the tree.
+- **If not.** `kh -n nvke-controller logs deployment/nvke-controller --since=5m | grep 'Activity error'` shows the reason of a step that fails. The provider README, section "Change the Kubernetes version", has the rules of this request.
 - **Time.** In the first run the two image builds took 44 s and 24 s, the load 2 min 3 s, and the upgrade 12 min 44 s. A second run, with the fix of the gate around the last upgrade step, took 13 min 5 s.
-- The loop of scenario 5 on the API had 740 of 742 calls with an answer at the first run. Two calls failed within 6 s, when NVKE ran the last upgrade step on the newest node and its etcd started again. The node agent now takes the node out of the shared address for that step. The second run had 768 of 768 calls with an answer. In the run on amd64 of 2026-11-29 the upgrade passed, and 2 of its 807 calls failed, 4 s apart. Both went to a node that was not the node of the upgrade step, while the etcd member of that node was behind for about 15 s. The node of the upgrade step was out of the shared address 7 s before, so the gate did its work. The times fit the clean of the two volumes of a deleted node on the same kind worker, which share one disk with the etcd volume in this set up. No log line proves that cause. In the pass on amd64 from the tested pair 2 of 5,100 calls failed, both in the upgrade, 4 s apart. They are 2 of the 760 calls of the upgrade. The leader of etcd sat on the kind worker where the provisioner cleaned the two volumes of the node that had just left, and it wrote a line `slow fdatasync` with 2.2 s. In the pass on arm64 no call failed. "Known obstacles" has it.
+- The loop of scenario 5 on the API had 740 of 742 calls with an answer at the first run. Two calls failed within 6 s, when NVKE ran the last upgrade step on the newest node and its etcd started again. The node agent now takes the node out of the shared address for that step. The second run had 768 of 768 calls with an answer. In the run on amd64 of 2026-11-29 the upgrade passed, and 2 of its 807 calls failed, 4 s apart. Both went to a node that was not the node of the upgrade step, while the etcd member of that node was behind for about 15 s. The node of the upgrade step was out of the shared address 7 s before, so the gate did its work. The times fit the clean of the two volumes of a deleted node on the same kind worker, which share one disk with the etcd volume in this set up. No log line proves that cause. In the pass on amd64 from the tested pair 2 of 5,100 calls failed, both in the upgrade, 4 s apart. They are 2 of the 760 calls of the upgrade. The leader of etcd sat on the kind worker where the provisioner cleaned the two volumes of the node that had just left, and it wrote a line `slow fdatasync` with 2.2 s. In the pass on arm64 no call failed. In the run of the fresh reader on amd64 one of 741 calls failed, 20 s after an old node began to delete, while one etcd member logged `apply request took too long`. The run of the fresh reader on arm64 had no failed call. "Known obstacles" has it.
 - A load of a second node image takes 14 to 16 GB of disk in the four kind nodes.
 
 ### Scenario 8, workers from the simulator
@@ -459,8 +502,9 @@ kc label node <name of that worker> nvke.nvidia.com/reboot=try-1
 ```
 
 - **Pass, add.** The new workers join and are Ready. `docker ps` shows one container for each worker.
-- **Pass, remove.** The worker leaves the cluster, its container is gone, and NVKE makes a new one because the pool still asks for its count.
+- **Pass, remove.** The `DELETE` call prints nothing, and NVKE answers 202. The worker leaves the cluster, and its container is gone. NVKE makes a new worker, because the pool still asks for its count.
 - **Pass, reboot.** The Node is not Ready for a short time. Then it is Ready with another boot ID.
+- **If not.** The log of the simulator is `~/.local/state/podvm-kind/nico-sim/nico-sim.log`.
 - **Time.** In the first run 57 s for the two new workers, 73 s for a delete with a new worker, and 12 s for a reboot. The run made the reboot request for a worker that had joined some seconds before.
 - A worker of the simulator runs the Kubernetes version of its image, v1.36.4, also after scenario 7, where `nvkectl get nodepools --cluster podvm-example` shows 1.37.0 for the new pool.
 - A lower count of a pool removes no node. Only a node delete does.
@@ -472,7 +516,7 @@ kc label node <name of that worker> nvke.nvidia.com/reboot=try-1
 
 Run this scenario last before the delete. After it NVKE keeps a mark on each kind worker that was full for 3 hours, and a later rollout of the control plane can have more waits in that time.
 
-Each kind worker has two volume places, and a control plane node holds one. Check with `kh -n podvm-clusters get pods -o wide` that `podvm-worker` runs one control plane pod. Give the node image that the control plane runs a second name, take the second place of `podvm-worker`, then roll the control plane to the second name:
+Each kind worker is one failure domain. It has two volume places, and a control plane node holds one. Check with `kh -n podvm-clusters get pods -o wide` that `podvm-worker` runs one control plane pod. If it runs none or two, take a kind worker that runs one, and write its name in the place of `podvm-worker` in the line with `nodeSelector`. Give the node image that the control plane runs a second name, take the second place of that kind worker with a plain pod, then roll the control plane to the second name:
 
 ```bash
 NOW=$(kh -n podvm-clusters get pods -l cluster.x-k8s.io/control-plane -o jsonpath='{.items[0].spec.containers[0].image}' | sed 's#.*/##')
@@ -502,17 +546,20 @@ spec:
     - {name: etcd, persistentVolumeClaim: {claimName: blocker-etcd}}
 EOF
 template $NOW-x | nvkectl patch cluster podvm-example --patch-file -
-kh -n nvke-system get podvmmachines --watch
+kh get podvmmachines --all-namespaces \
+  -o custom-columns='NAME:.metadata.name,POD:.status.podName,REASON:.status.conditions[?(@.type=="Ready")].reason'
 ```
 
+The last command prints the reason of each machine. Run it again from time to time.
+
 - **Pass.** One machine shows the reason `FailureDomainUnavailable`, and its pod stays Pending. About 10 minutes later NVKE moves the node. Its grace period is 10 minutes by default. The machine is the same one. Its reason goes to `WaitingForPod` and then to `WaitingForNodeAgent`, and `kh -n podvm-clusters get pods -o wide` shows its pod, with the same name, on another kind worker. The rollout then ends with three new nodes. This is the pass rule of the scenarios page of the tree, `controller/hack/podvm-kind/SCENARIOS.md`.
-- **If not.** If no machine shows the reason, the pod `blocker` does not hold the second place. `kh -n podvm-clusters get pods -o wide` must show it as Running on `podvm-worker`. The provider README, section "A pod with no place", says what the provider and NVKE do. A machine that keeps the reason for much longer than the grace period, or that NVKE deletes, shows an NVKE controller without the move. The README, section "What this folder needs from NVKE", says what the controller must have.
-- **The wait can come up to three times.** A new node of the rollout can start on a kind worker whose old node has not left yet, and that kind worker is full then. Each wait ends with a move after the grace period. So give the scenario up to 75 minutes. In the pass on amd64 the wait came two times, each move came 607 s after its report, and the rollout ended 1,872 s after the patch. In the pass on arm64 it came three times, each move came 606 s after its report, the third move went to a kind worker with a mark, and the rollout ended 2,334 s after the patch. How many times it comes depends on the order in which NVKE replaces the old nodes. NVKE reads that order from its database with no order rule, so a reader cannot choose it with the place of the blocker.
+- **If not.** If no machine shows the reason, the pod `blocker` does not hold the second place. `kh -n podvm-clusters get pods -o wide` must show it as Running on that kind worker. The provider README, section "A pod with no place", says what the provider and NVKE do. A machine that keeps the reason for much longer than the grace period, or that NVKE deletes, shows an NVKE controller without the move. The README, section "What this folder needs from NVKE", says what the controller must have.
+- **The wait can come up to three times.** A new node of the rollout can start on a kind worker whose old node has not left yet, and that kind worker is full then. Each wait ends with a move after the grace period. The limit of three is from the code of NVKE. So give the scenario up to 75 minutes. In four runs the wait came one to three times, and each move came about 10 minutes after its report. In the pass on amd64 the wait came two times, each move came 607 s after its report, and the rollout ended 1,872 s after the patch. In the pass on arm64 it came three times, each move came 606 s after its report, the third move went to a kind worker with a mark, and the rollout ended 2,334 s after the patch. The fresh reader on arm64 had one wait and 1,149 s, and the fresh reader on amd64 had three waits and 2,446 s. How often the wait comes depends on where the control plane nodes run at the start and on the order in which NVKE replaces the old nodes, and not on the architecture. NVKE reads that order from its database with no order rule, so a reader cannot choose the count with the place of the blocker.
 - **The limits of the move.** While no kind worker has room, a node moves again and again, one move after each grace period, and only room on a kind worker ends it. A move keeps the Machine, so the node keeps its SPIRE join token. The NVKE controller makes that token for 1 hour by default, the chart value `spiffe.spire.joinTokenTTL`. A node that waits and moves for longer can start with a token that is no longer valid. Both limits are from the provider README of the tree, and no run showed them.
-- **What the status says.** The status of the cluster does not show the wait or the move. `nvkectl get clusters podvm-example` shows `Recycling` in the whole wait, as in a rollout with no wait. Neither the API nor `nvkectl` names a failure domain or a mark. So watch the machines of the provider, as the last line of the block does.
-- **What stays.** At the end a kind worker can run two control plane nodes and another one none. NVKE keeps a mark on each kind worker that was full for 3 hours. A new node does not start there in that time, and a move takes a kind worker with a mark again only when no other is left. So a rollout in that time can have more waits of one grace period.
+- **What the status says.** The status of the cluster does not show the wait or the move. In two runs `nvkectl get clusters podvm-example` showed `Provisioned` in the whole first wait and `Recycling` after the first new node joined. Neither the API nor `nvkectl` names a failure domain or a mark. So read the reason of each machine of the provider, as the last command of the block does.
+- **What stays.** Where the nodes run at the end differs from run to run. After a run with two waits one kind worker ran two control plane nodes and one ran none. After two runs with three waits each kind worker ran one. NVKE keeps a mark on the kind worker that was full for 3 hours. By its code a new node does not start there in that time. A move takes a kind worker with a mark again only when no other is left, as the third move of a run with three waits did. So a rollout in that time can have more waits of one grace period.
 - **After it.** `kh -n podvm-clusters delete pod/blocker pvc/blocker-var pvc/blocker-etcd`.
-- **Time.** In the first run 42 minutes with two waits of 16 minutes the first time, and 26 minutes with one wait the second time. The loop of scenario 5 on the API had an answer to each call, 2419 and 1522. In the one-pass run on amd64 the rollout took 44 minutes with two waits of 16 minutes, and each of the 2526 calls had an answer. In the run on amd64 of 2026-11-29 the scenario did not pass: it took 71 minutes, with two waits of 16 minutes and a third wait that the run ended after 30 minutes. Those times are from the earlier rule. With the commit of the first lines, from the patch to three new nodes: 31 minutes on amd64 with two waits, and 39 minutes on arm64 with three waits.
+- **Time.** In the first run 42 minutes with two waits of 16 minutes the first time, and 26 minutes with one wait the second time. The loop of scenario 5 on the API had an answer to each call, 2419 and 1522. In the one-pass run on amd64 the rollout took 44 minutes with two waits of 16 minutes, and each of the 2526 calls had an answer. In the run on amd64 of 2026-11-29 the scenario did not pass: it took 71 minutes, with two waits of 16 minutes and a third wait that the run ended after 30 minutes. Those times are from the earlier rule. With the move, from the patch to three new nodes: 31 minutes on amd64 with two waits and 39 minutes on arm64 with three waits in the two passes, and 19 minutes on arm64 with one wait and 41 minutes on amd64 with three waits in the runs of the two fresh readers.
 
 ### Scenario 10, delete the cluster
 
@@ -527,7 +574,8 @@ kh get pv
 docker ps --format '{{.Names}}'
 ```
 
-- **Pass.** No cluster, no pod, no claim, no Service and no provider object. Twelve volumes of the class `podvm-block` with the status `Available` again, with no step by hand. `kh get pv` prints a thirteenth line, the volume of the class `standard` of step 12, which stays `Bound`. In `docker ps` only the four kind nodes, and the build container of `buildx` if step 6 made one.
+- **Pass.** No cluster, no pod, no claim, no Service and no provider object is left. The twelve volumes of the class `podvm-block` have the status `Available` again, with no step by hand. `kh get pv` prints 13 volumes under one header line, because the volume of the class `standard` of the SPIRE server stays. `docker ps` shows the four kind nodes, and the build container of `buildx` if an image build made one.
+- **If not.** For a cluster that stays, read `kh -n nvke-controller logs deployment/nvke-controller`. For a volume that does not get the status `Available`, read the logs of the pods in the namespace `local-static-provisioner`.
 - **Time.** In the first run the delete ran two times. A cluster with one worker was gone from `nvkectl` after 100 s, and the twelve volumes were `Available` after 121 s. A cluster with three workers, right after scenario 9, took 48 s and 59 s.
 
 ## Not possible from public interfaces yet
@@ -541,13 +589,13 @@ docker ps --format '{{.Names}}'
 
 - **A firewall that drops forwarded packets from a Docker bridge.** Then no container reaches the internet. A kind node cannot install D-Bus or pull an image, a new node cannot pull, and the build containers of Kata cannot download. Step 1 shows it. The guide has no way around it.
 - **A resolver that a container cannot reach.** Docker gives a container the name servers of the machine. If the name server of the machine answers only on a VPN interface, step 1 fails with `bad address`, also when the firewall is open. Give the Docker daemon a name server that a container reaches, with its `dns` setting.
-- **A Docker with no `buildx`.** The controller image and the provider image need it. Install the `buildx` plugin of Docker.
+- **A Docker with no `buildx`.** The controller image and the provider image need it. Install the `buildx` plugin of Docker. On Ubuntu 24.04 it is the package `docker-buildx`.
 - **A proxy.** Docker, the kind nodes and the nodes of the new cluster each need the proxy settings. This guide does not set them.
 - **`kind load docker-image` fails.** With the containerd image store of Docker, kind cannot import an image that has one platform. `install-capnico.sh` uses `kind load` for the CAPNICo image. If it fails, the image `cluster-api-provider-nico:local` is built and not loaded. Load it with the `load` helper of Part 2. Then run the `install-capnico.sh` line of the README again with `KIND_BIN=true` in front, so that the script skips its own load.
 - **A clone with no version tag.** The build of step 5 names the node agent of the image with `git describe --tags --match 'v*'`. In a clone with no such tag the name is a commit, as `nvke-agent --version` in a node shows. NVKE needs a node agent of the version 0.1.26 or newer to turn etcd encryption on, and it cannot read a commit as a version. In scenario 6 the status of the cluster then stays `Updating` for 30 minutes and goes to `UpdateFailed`. `etcdEncrypted` stays `false`, no node changes, and the log of the controller has the line `node agent version "<commit>" on control-plane node <name> is older than required version 0.1.26` each minute. NVKE takes the next request after that. The other scenarios do not need the version. The fork of this guide has one version tag since 2026-11-28. A fork or a shallow clone with no tag still meets this. `git describe --tags --match 'v*'` in the tree shows if a tag is there.
 - **The subnet `172.28.0.0/16` is in use.** `up.sh network` then fails. The subnet is a constant of `up.sh`, of `metallb.yaml` and of the example request.
 - **A restart of the machine or of a kind node.** The bridge and the loop devices are gone then. Run `up.sh` again.
-- **One disk under each volume.** The volume places are loop devices over files on the one disk of the machine. While the provisioner cleans the volumes of a node that left, etcd of a node on the same kind worker can be slow for some seconds. In the pass on amd64 2 of 5,100 calls of the loop on the API failed in such a moment, in the upgrade of scenario 7. It is a limit of this kind host cluster, where each volume place is a file on the one disk of the machine.
+- **One disk under each volume.** A volume of this host cluster is a loop device over a file, and each file is on the one disk of the machine. In three of four runs on amd64 calls of the API of the cluster failed during the upgrade of scenario 7: two calls in each of two runs, and one call in one run. In the two runs with two calls the etcd member of a node that served the API was slow for about 12 s to 15 s, and the provisioner cleaned the volumes of a deleted node on the same kind worker at that time. The times fit. In the second of these runs that member wrote `slow fdatasync`, with 2.2 s for one sync. In the run with one call one etcd member logged `apply request took too long` at that time. No log line proves that the clean is the cause. No run on arm64 had a failed call during the upgrade. It is a limit of this kind host cluster, where each volume place is a file on the one disk of the machine.
 - **On arm64 with ACPI, a start of a container right after its end can fail one time.** The message is `The file is already locked`. The kubelet starts the container again, and no step by hand is necessary. In the test with ACPI one of five starts failed that way, 68 ms after the end of the old container, and the next try passed 13 s later.
 - **On arm64 with a device tree guest, a container with a block volume does not start again in the same pod.** This is the form of the earlier pair, [`b2b27e33`](https://github.com/dims/dsx-nvke/commit/b2b27e332fc5eddf84ddb8f484b098c9f9a00dc2) with [`f59366956`](https://github.com/dims/kata-containers/commit/f59366956ad9aab754b169c4b81337813bf50087). The two commits of the first lines boot the guest with ACPI, where the point above holds. A Cloud Hypervisor guest on arm64 that boots with a device tree does not give a disk back when its container ends. The next start of that container in the same pod then fails with `The file is already locked`, and the pod stays in `CrashLoopBackOff`. A check after the one-pass run on arm64 showed it with a plain pod: the container ran one time, and each of six restarts failed. No step and no scenario of this guide starts a container again in place. NVKE and the provider make a new pod, and a new pod gets its disks. If a pod of your run shows this error, delete the pod, as scenario 3 does for a control plane pod. On amd64 the same check passed at the end of the one-pass run: the container came back each of three times, with its block volume.
 
@@ -558,11 +606,16 @@ nvkectl delete cluster podvm-example        # if it still exists, and wait until
 $NVKE/controller/hack/podvm-kind/down.sh
 ```
 
-`down.sh` stops the simulator, deletes the kind cluster, detaches the loop devices, deletes their files and removes the network `podvm-nodenet`. Stop the port forward of step 13 too.
+If scenario 10 ran before, the cluster is gone, and the first command answers `not found`. `down.sh` stops the simulator, deletes the kind cluster, detaches the loop devices, deletes their files and removes the network `podvm-nodenet`.
+
+Stop the port forward of step 13 too. It is a background job of the shell of that step. There `jobs` shows its number, and `kill %<number>` stops it. From another shell, `pkill -f 'port-forward service/nvke-controller'` stops it.
 
 What stays on the machine:
 
 - The kernel modules `vhost_vsock`, `vhost_net` and `openvswitch`, and the inotify limit, until the next restart.
 - The Docker network `kind`, and each image that you built or pulled.
-- The folders `$TRY`, `~/kata-kernel`, `~/.local/state/podvm-kind` and `/tmp/kata-out`.
+- Image names that no command of this guide has. `docker-build-local` also gives the controller image the names `$(IMG_NAME):<commit>` and `$(IMG_NAME):<version>`, with the `IMG_NAME` of `controller/Makefile`. The guest image build of Kata makes the images `build-kata-deploy`, `image-builder-osbuilder` and `ubuntu-rootfs-osbuilder`.
+- The build cache of Docker, the build container of `buildx` with its volume, the cache of Helm, and the module cache and the build cache of Go.
+- The folders `~/kata-kernel`, `~/.local/state/podvm-kind` and `/tmp/kata-out`.
+- The folder `$TRY`, with the two trees and the files of the scenarios. In the NVKE tree, the folder `controller/.local` and the file `podvm.kubeconfig`.
 - The site `podvm` in the settings of `nvkectl`, and its token cache.
