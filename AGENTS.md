@@ -105,6 +105,7 @@ checkout, and do not stub a dependency to make the build pass.
 | `auth/authz/` | NVKE API authorization library: the client, the backend interface, the isolation check and the tenant ID rules | Yes |
 | `cluster-api-provider-provisioned/` | Provisioned Cluster API infrastructure provider | Yes |
 | `cluster-api-provider-podvm/` | Pod VM Cluster API infrastructure provider | Yes |
+| `cluster-api-provider-podvm/node-image/` | Node image that the pods of the pod VM provider run, and its guest kernel options | Yes |
 | `controller/internal/` | Controller server, controllers, Temporal workflows and activities, database layer | Yes |
 | `controller/api/openapi.yaml` | OpenAPI 3.0 spec — **the source of truth for the REST API** | Yes |
 | `controller/profiles/` | Config profiles and the runbooks their hooks reference | Ask first — being moved out of this repo |

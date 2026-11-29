@@ -141,6 +141,7 @@ exist.
 | Cluster API provider | [../cluster-api-provider-provisioned/README.md](../cluster-api-provider-provisioned/README.md) |
 | Pod VM Cluster API provider | [../cluster-api-provider-podvm/README.md](../cluster-api-provider-podvm/README.md) |
 | CAPD reboot test helper | [../controller/hack/capd-reboot-controller/README.md](../controller/hack/capd-reboot-controller/README.md) |
+| Node image of the pod VM provider | [../cluster-api-provider-podvm/node-image/README.md](../cluster-api-provider-podvm/node-image/README.md) |
 
 Deeper module documentation:
 
