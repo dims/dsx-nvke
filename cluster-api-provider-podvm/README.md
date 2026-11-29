@@ -9,6 +9,11 @@ Use it to run the control plane nodes of a cluster as pods of the cluster that
 runs Cluster API. A new machine needs no spare host: the provider makes the pod,
 the volumes and the address on demand, and it deletes them with the machine.
 
+The decision record of this design has the decision, its consequences and the
+options that were considered. Its path is
+`docs/adrs/20261127-control-plane-nodes-as-kata-pods.md`, in a tree that has
+the record.
+
 ## Layout
 
 | Path | Content |
