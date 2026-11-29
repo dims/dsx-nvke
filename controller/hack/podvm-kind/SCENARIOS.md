@@ -477,6 +477,34 @@ docker ps --format '{{.Names}}'
 
 [Clean up](README.md#clean-up) of the README removes the host cluster.
 
+## How long it takes
+
+Each column is one run of this page in its order, on one machine of that
+architecture. A time starts at the request and ends at the state that the
+pass rule names. Another machine gives other times.
+
+| Scenario | amd64 | arm64 |
+|---|---|---|
+| 1, to four nodes that are Ready | 373 s | 238 s |
+| 2, the whole block | 14 s | 11 s |
+| 3, from the delete to a node that is Ready | 66 s | 75 s |
+| 4, the fourth node, the new node after the delete, and the way back to three nodes | 144 s, 221 s and 70 s | 78 s, 192 s and 72 s |
+| 5, the tag with the load, and the rollout | 109 s and 661 s | 216 s and 513 s |
+| 6, the change, and the rollout after it | 427 s and 658 s | 343 s and 558 s |
+| 7, the two image builds, the load, and the upgrade | 71 s, 137 s and 778 s | 167 s, 266 s and 681 s |
+| 8, three workers that are Ready, a delete with a new worker, and a reboot | 57 s, 62 s and 12 s | 73 s, 72 s and 21 s |
+| 9, the rollout | 1,872 s, with two waits and two moves | 2,334 s, with three waits and three moves |
+| 10, to a cluster that is gone, and to twelve free volumes of the class `podvm-block` | 48 s and 56 s | 53 s and 71 s |
+
+The count of the waits of scenario 9 differs from run to run, and its time
+with it. Four runs had one to three waits and took 1,149 s to 2,446 s. In
+the run of the arm64 column the third move went to a kind worker with a mark,
+because no other was left.
+
+The set up before scenario 1, from the clone of the trees to the token, took
+23 minutes on amd64 and 39 minutes on arm64. Scenarios 1 to 8 took about 1
+hour and 7 minutes on amd64 and about 1 hour and 1 minute on arm64.
+
 ## What these scenarios do not show
 
 No public interface starts these yet, so no scenario has them:
