@@ -16,6 +16,7 @@ import (
 	structuralschema "k8s.io/apiextensions-apiserver/pkg/apiserver/schema"
 	schemacel "k8s.io/apiextensions-apiserver/pkg/apiserver/schema/cel"
 	structuraldefaulting "k8s.io/apiextensions-apiserver/pkg/apiserver/schema/defaulting"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/util/json"
 	celconfig "k8s.io/apiserver/pkg/apis/cel"
 	"sigs.k8s.io/yaml"
@@ -229,4 +230,103 @@ func TestPodVMClusterRuleRefusesAFailureDomainLabelThatIsRemoved(t *testing.T) {
 	delete(specOf(t, changed), "failureDomainLabelKey")
 
 	require.Contains(t, rules.update(t, old, changed), "failureDomainLabelKey is immutable")
+}
+
+const machineObject = `
+apiVersion: infrastructure.cluster.x-k8s.io/v1alpha1
+kind: PodVMMachine
+metadata:
+  name: example-cp-1
+  namespace: nvke-system
+spec:
+  providerID: podvm://example-pods/example-cp-1
+  image: registry.example.com/nvke/podvm-node:1.36.4
+  resources:
+    cpu: "4"
+    memory: 8Gi
+  volumes:
+    var:
+      storageClassName: block-storage
+      size: 40Gi
+    etcd:
+      storageClassName: block-storage
+      size: 10Gi
+`
+
+func TestPodVMMachineRulesAboutAChange(t *testing.T) {
+	runRuleCases(t, "podvmmachines", machineObject, []ruleCase{
+		{name: "no change", change: func(map[string]any) {}},
+		{
+			name:    "another image",
+			change:  func(spec map[string]any) { spec["image"] = "registry.example.com/nvke/podvm-node:1.37.0" },
+			refusal: "image is immutable",
+		},
+		{
+			name: "another size",
+			change: func(spec map[string]any) {
+				spec["resources"] = map[string]any{"cpu": "8", "memory": "8Gi"}
+			},
+			refusal: "resources is immutable",
+		},
+		{
+			name: "another volume size",
+			change: func(spec map[string]any) {
+				spec["volumes"] = map[string]any{
+					"var":  map[string]any{"storageClassName": "block-storage", "size": "80Gi"},
+					"etcd": map[string]any{"storageClassName": "block-storage", "size": "10Gi"},
+				}
+			},
+			refusal: "volumes is immutable",
+		},
+		{
+			name:    "another provider ID",
+			change:  func(spec map[string]any) { spec["providerID"] = "podvm://example-pods/other" },
+			refusal: "providerID is immutable once set",
+		},
+		{
+			name:    "the provider ID removed",
+			change:  func(spec map[string]any) { delete(spec, "providerID") },
+			refusal: "providerID is immutable once set",
+		},
+		{
+			name:   "another pull policy, which does not change what the node is",
+			change: func(spec map[string]any) { spec["imagePullPolicy"] = "Always" },
+		},
+	})
+}
+
+// The provider sets the provider ID one time, on a machine that has none.
+func TestPodVMMachineRuleTakesTheFirstProviderID(t *testing.T) {
+	rules := loadCRDRules(t, "podvmmachines")
+	old := parseObject(t, machineObject)
+	delete(specOf(t, old), "providerID")
+
+	require.Empty(t, rules.update(t, old, parseObject(t, machineObject)))
+}
+
+// A template has no rule about its image, its size and its volumes. The
+// Cluster API contract asks a template that refuses a change for an exception
+// for a dry run, and a rule of a CRD cannot make one.
+func TestPodVMMachineTemplateTakesAChange(t *testing.T) {
+	const templateObject = `
+apiVersion: infrastructure.cluster.x-k8s.io/v1alpha1
+kind: PodVMMachineTemplate
+metadata:
+  name: example-control-plane
+  namespace: nvke-system
+spec:
+  template:
+    spec:
+      image: registry.example.com/nvke/podvm-node:1.36.4
+      resources: {cpu: "4", memory: 8Gi}
+      volumes:
+        var: {storageClassName: block-storage, size: 40Gi}
+        etcd: {storageClassName: block-storage, size: 10Gi}
+`
+	rules := loadCRDRules(t, "podvmmachinetemplates")
+	changed := parseObject(t, templateObject)
+	require.NoError(t, unstructured.SetNestedField(changed,
+		"registry.example.com/nvke/podvm-node:1.37.0", "spec", "template", "spec", "image"))
+
+	require.Empty(t, rules.update(t, parseObject(t, templateObject), changed))
 }
