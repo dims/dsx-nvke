@@ -93,6 +93,11 @@ type PodVMMachineInitializationStatus struct {
 }
 
 // PodVMMachineStatus defines the observed state of PodVMMachine.
+//
+// It has no field instanceID and no field machineID, and PodVMMachineSpec has
+// no field instanceTypeID. The NVKE controller reads status.instanceID,
+// status.machineID and spec.instanceTypeID of each infrastructure machine as
+// the data of another provider. So this provider must not use these names.
 type PodVMMachineStatus struct {
 	// Initialization reports the state that the Cluster API contract requires.
 	// +optional
