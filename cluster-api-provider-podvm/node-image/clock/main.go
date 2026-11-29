@@ -32,12 +32,8 @@ import (
 	"log/slog"
 	"os"
 	"runtime"
-	"syscall"
 	"time"
 )
-
-// staUnsync is STA_UNSYNC of linux/timex.h: the clock is not synchronized.
-const staUnsync = 0x0040
 
 // guard takes the machine through function values, so a test needs no real
 // clock.
@@ -72,15 +68,6 @@ func (g guard) wait() (elapsed time.Duration, waited bool, err error) {
 		}
 		g.sleep(g.interval)
 	}
-}
-
-// clockUnsynced reads the clock status of the kernel. A read needs no right.
-func clockUnsynced() (bool, error) {
-	var timex syscall.Timex
-	if _, err := syscall.Adjtimex(&timex); err != nil {
-		return false, fmt.Errorf("adjtimex: %w", err)
-	}
-	return timex.Status&staUnsync != 0, nil
 }
 
 // startClock says if the kernel of a machine has a start value for its clock.
