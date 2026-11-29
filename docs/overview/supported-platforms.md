@@ -47,6 +47,7 @@ The NVKE API and the site spec have no field to change a feature gate. The [Kube
 | Cluster API core, kubeadm bootstrap and kubeadm control plane | v1.13.6 | Pinned. One version covers `clusterctl`, the providers that `clusterctl init` installs on the management cluster, and the providers `nvkectl` installs in the seed cluster. |
 | cert-manager | The version Cluster API v1.13.6 installs | `clusterctl init` installs it. |
 | Provisioned infrastructure provider | Built from the same NVKE source as `nvkectl` | Runs only in the seed cluster during bootstrap, to form the management cluster. |
+| Pod VM infrastructure provider | Built from the NVKE source | Not part of a release, and no image of it is published. It runs the control plane nodes of a workload cluster as Kata pods of the cluster that runs Cluster API, see [Infrastructure Providers](../site-bootstrap/infrastructure-providers.md#pod-vm). |
 
 ## Node operating system
 
