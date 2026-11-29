@@ -17,6 +17,7 @@ same set on one Linux machine, in a kind cluster, so that the
 | `kata-deploy-image.sh` | Builds that image on arm64: the image of Kata with the one configuration file more |
 | `metallb.yaml` | The address pool of the control plane Service |
 | `local-static-provisioner-values.yaml` | Values for the local static provisioner: the storage class `podvm-block` |
+| `SCENARIOS.md` | Ten scenarios for the cluster of this page, each with its commands and a pass rule |
 
 This page is for the defaults of `up.sh`. The script reads more variables than
 this page names, and its first lines have each of them. The page has the names
@@ -113,6 +114,7 @@ places outside the tree:
 - `~/.local/state/podvm-kind`, the guest kernel, the guest image and the
   files of `up.sh`.
 - `/tmp/kata-out`, the output of the guest image build.
+- `~/podvm-try`, the files of the scenarios.
 - `~/.kube/config`, where `kind` adds the context `kind-podvm`.
 - `~/.config/nvkectl/config.yaml`, where `nvkectl` adds the site `podvm`.
 
@@ -439,6 +441,11 @@ when the first control plane node is up. The other nodes join after that.
 kubeconfig of the cluster, and `kubectl --kubeconfig <file> get nodes` shows
 each node when it has joined.
 
+[Scenarios on the kind host cluster](SCENARIOS.md) has ten scenarios for this
+cluster, each with its commands and a pass rule. Its first scenario is the
+create of this section, and its last one is the delete. Sections 8 and 9 below
+are two of them in short.
+
 ## 8. Delete a control plane pod
 
 The provider makes a lost pod again, with no request to NVKE:
@@ -507,6 +514,9 @@ kubectl --context kind-podvm get pv
 docker ps --format '{{.Names}}'
 ```
 
+If scenario 10 of the scenarios page ran before, the cluster is gone, and the
+first command answers `not found`.
+
 After one to two minutes no cluster, no pod, no claim, no Service and no
 provider object is left. The twelve volumes of the class `podvm-block` have
 the status `Available` again, with no step by hand. The list has 13 volumes
@@ -540,6 +550,7 @@ things stay on the machine:
 - The folders `~/kata-kernel`, `~/.local/state/podvm-kind` and `/tmp/kata-out`.
   In the tree, the folder `controller/.local` and the file `podvm.kubeconfig`.
 - The site `podvm` in the settings of `nvkectl`, and its token cache.
+- The folder `~/podvm-try`, with the files of the scenarios.
 
 ## Known obstacles
 
