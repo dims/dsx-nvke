@@ -237,6 +237,29 @@ func podFailureDomain(pod *corev1.Pod) string {
 	return ""
 }
 
+// podWaitsInAnotherFailureDomain reports whether the pod of a machine waits
+// for a node with the node rule of another failure domain than the Machine
+// names now. The provider then makes the pod again, see reconcilePod.
+//
+// A caller can move a Machine to another failure domain in place: it changes
+// spec.failureDomain of the Machine and deletes nothing. Three things must be
+// true for the pod to follow:
+//
+//   - The pod has no node. A pod that has a node stays where it is, also when
+//     the Machine names another failure domain. Its virtual machine may run,
+//     and its volumes can be on that host node.
+//   - The machine is not provisioned. The volumes of a provisioned machine
+//     hold the state of the node, and they can tie the node to its host node.
+//   - The pod was built for another failure domain than the Machine names.
+//     "No failure domain" is a value here too: a pod with no node rule
+//     follows a Machine that now names a failure domain, and a pod with a
+//     rule follows a Machine that now names none.
+func podWaitsInAnotherFailureDomain(pod *corev1.Pod, machine *infrav1.PodVMMachine, ownerMachine *clusterv1.Machine) bool {
+	return pod.Spec.NodeName == "" &&
+		!ptr.Deref(machine.Status.Initialization.Provisioned, false) &&
+		podFailureDomain(pod) != ownerMachine.Spec.FailureDomain
+}
+
 // unschedulableProblem returns what the Ready condition says about a pod that
 // the scheduler cannot place, or nil for a pod that has a node or that the
 // scheduler has not looked at.
@@ -288,6 +311,25 @@ func (r *MachineReconciler) deletePod(ctx context.Context, pod *corev1.Pod) erro
 		return fmt.Errorf("failed to delete Pod %s/%s: %w", pod.Namespace, pod.Name, err)
 	}
 	return nil
+}
+
+// deletePodWithNoNode deletes a pod only in the state in which the caller saw
+// it, and reports whether the pod is on its way out or gone.
+//
+// The caller saw a pod with no node. The resource version in the call keeps
+// the rule that a pod with a node stays: when the scheduler placed the pod
+// after the read, the API server refuses the delete. The cache of the
+// provider can lag behind such a change. A refused delete is no error, and
+// the bool is false.
+func (r *MachineReconciler) deletePodWithNoNode(ctx context.Context, pod *corev1.Pod) (bool, error) {
+	err := r.client.Delete(ctx, pod, client.Preconditions{UID: &pod.UID, ResourceVersion: &pod.ResourceVersion})
+	switch {
+	case err == nil, apierrors.IsNotFound(err):
+		return true, nil
+	case apierrors.IsConflict(err):
+		return false, nil
+	}
+	return false, fmt.Errorf("failed to delete Pod %s/%s: %w", pod.Namespace, pod.Name, err)
 }
 
 // createPodResources makes what a pod needs and then the pod: the copy of the
@@ -517,7 +559,9 @@ func buildClaim(
 
 // buildPod builds the pod of a machine. Everything in it is a function of the
 // machine, its owner and the cluster, so a new pod for the same machine is the
-// same pod: same name, same claims, same address, same hardware address.
+// same pod: same name, same claims, same address, same hardware address. Its
+// node rule follows the failure domain that the owner Machine names at that
+// time.
 func buildPod(
 	machine *infrav1.PodVMMachine,
 	ownerMachine *clusterv1.Machine,
