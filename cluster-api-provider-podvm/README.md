@@ -881,6 +881,87 @@ run no Machine moved to another failure domain.
 The replace of a node after the loss of its host node is not tested. For the
 delete of such a machine, see [Limits](#limits).
 
+### Fill a failure domain in a test
+
+This test shows the report of the provider and the rule of the NVKE controller
+for it, see [A pod with no place](#a-pod-with-no-place). It needs a host
+cluster in which each failure domain is one host node, and each host node has
+a fixed count of volumes of the storage class. Run it after each other test
+with a rollout, because the NVKE controller avoids the failure domain for 3
+hours after it.
+
+1. Pick a host node that runs one control plane pod of the cluster, and take
+   its free volumes. A pod with two volume claims does that. `<POD_NAMESPACE>`
+   is the pod namespace of the cluster, and `<HOST_NODE>` is the name of the
+   host node. The storage class and the sizes are those of the machine
+   template. A host node with more free volumes needs more claims.
+
+   ```bash
+   kubectl -n <POD_NAMESPACE> apply -f - <<'EOF'
+   apiVersion: v1
+   kind: PersistentVolumeClaim
+   metadata: {name: blocker-var}
+   spec:
+     storageClassName: block-storage
+     volumeMode: Block
+     accessModes: [ReadWriteOnce]
+     resources: {requests: {storage: 40Gi}}
+   ---
+   apiVersion: v1
+   kind: PersistentVolumeClaim
+   metadata: {name: blocker-etcd}
+   spec:
+     storageClassName: block-storage
+     volumeMode: Block
+     accessModes: [ReadWriteOnce]
+     resources: {requests: {storage: 10Gi}}
+   ---
+   apiVersion: v1
+   kind: Pod
+   metadata: {name: blocker}
+   spec:
+     nodeSelector: {kubernetes.io/hostname: <HOST_NODE>}
+     containers:
+       - name: pause
+         image: registry.k8s.io/pause:3.10
+         volumeDevices:
+           - {name: var, devicePath: /dev/blocker-var}
+           - {name: etcd, devicePath: /dev/blocker-etcd}
+     volumes:
+       - {name: var, persistentVolumeClaim: {claimName: blocker-var}}
+       - {name: etcd, persistentVolumeClaim: {claimName: blocker-etcd}}
+   EOF
+   ```
+
+2. Roll the control plane to a new image, see
+   [Roll to a new image](#roll-to-a-new-image). A second name for the image
+   that the nodes run is enough.
+3. Read the reason of each machine, and run the command again from time to
+   time:
+
+   ```bash
+   kubectl get podvmmachines --all-namespaces \
+     -o custom-columns='NAME:.metadata.name,POD:.status.podName,REASON:.status.conditions[?(@.type=="Ready")].reason'
+   ```
+
+4. At the end, free the volumes:
+
+   ```bash
+   kubectl -n <POD_NAMESPACE> delete pod/blocker pvc/blocker-var pvc/blocker-etcd
+   ```
+
+The new machine for the full host node shows the reason
+`FailureDomainUnavailable`, and its pod stays pending. An NVKE controller that
+reads the reason gives up on that node after its 15 minutes and makes a new
+node in another failure domain. The rollout then goes on.
+
+The wait can come a second time. The new node goes to a host node that
+already runs a control plane node. When the rollout has not replaced that
+node, its host node is full then too.
+
+At the end one host node runs two control plane nodes of the cluster, and one
+host node runs none.
+
 ## What the NVKE controller needs
 
 The chart values that the NVKE controller needs for this provider are in
