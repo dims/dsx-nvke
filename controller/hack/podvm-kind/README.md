@@ -71,6 +71,29 @@ Each kind node gets an interface on it and a bridge, `br-nodenet`.
 
 The examples use `172.28.255.220` as the control plane endpoint.
 
+## What the run downloads
+
+Each input is public. No step needs an account or a secret.
+
+| What | Version | Where the version is |
+|---|---|---|
+| The source of Kata Containers and of the guest kernel | 4.4.0 and v6.18.62 | The node image README, "The guest kernel" |
+| The Rust toolchain and the packages of the guest image build | Those of the Kata tree | The Kata tree. The build runs in containers |
+| The SPIRE agent and the OVN-Kubernetes packages of the base image | Those of the script | `controller/hack/ci/prepare-capd-bundles.sh` |
+| The image `kindest/node` | v1.36.4 | `kind.yaml` |
+| The package `dbus`, in each kind node | That of the kind node | `up.sh`, the step `nodes` |
+| The CNI plugins | v1.10.0 | `up.sh`, `CNI_PLUGINS_VERSION` |
+| Multus | v4.3.2 | `up.sh`, `MULTUS_VERSION` |
+| The `kata-deploy` chart and its image | 4.4.0 | `up.sh`, `KATA_VERSION` |
+| The MetalLB chart | 0.16.2 | `up.sh`, `METALLB_VERSION` |
+| The chart of the local static provisioner | 2.10.0 | `up.sh`, `LOCAL_STATIC_PROVISIONER_VERSION` |
+| Cluster API and cert-manager | The pin `CAPI_VERSION` | `make/tool-versions.mk` |
+| CAPNICo, as a Go module | The pin of the module | `controller/go.mod` |
+| The charts of SPIRE, of the SPIRE CRDs and of Temporal | 0.30.1, 0.6.1 and 0.74.0 | The `release.yaml` files of `controller/deploy/podvm-e2e` |
+| The image `busybox:1.36` | 1.36 | The checks of this page |
+
+Each chart also pulls the images that it names.
+
 ## 1. Build the guest kernel and the guest image
 
 [The node image README](../../../cluster-api-provider-podvm/node-image/README.md#what-the-host-cluster-and-kata-must-give)
