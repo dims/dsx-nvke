@@ -8,6 +8,7 @@ the NVKE controller drives the node as it drives a machine.
 
 The Kubernetes version, the node agent and the CNI packages come from the base
 image. Build one image for each Kubernetes version.
+[A second Kubernetes version](#a-second-kubernetes-version) has the commands.
 
 ## Build
 
@@ -85,6 +86,45 @@ The script compiles `podvm-bootstrap` with the Go toolchain of the host and
 runs one `docker build` with no network. Push the image to a registry of the
 host cluster, and name it in `spec.template.spec.image` of the
 `PodVMMachineTemplate`.
+
+### A second Kubernetes version
+
+A node runs only the Kubernetes version of its image. So an upgrade of a
+cluster needs a second pair of images first, a base image for the new version
+and this image on top of it. `CAPD_KINDEST_NODE_TAG` names the tag of the image
+`kindest/node` that the base image starts from. Its default is `v1.36.4`, in
+`build-image.sh` of the base image.
+
+Run the second command of [the base image](#the-base-image) again with that
+variable and with another name for the base image. Then build this image on
+the new base image:
+
+```bash
+cd controller
+bundles="$PWD/.local/podvm-bundles"
+arch="$(go env GOARCH)"
+
+CAPD_KINDEST_NODE_TAG=v1.37.0 \
+CAPD_KINDEST_NODE_IMAGE=cwe-capd-kindest-node:v1.37.0 \
+CAPD_SPIRE_ATTESTATION_METHOD=joinToken \
+CAPD_NODE_AGENT_LOCAL_BUILD=true \
+SPIRE_AGENT_BUNDLE_PATH="$bundles/spire-agent.tgz" \
+CAPD_CNI_CHARTS_DEB_PATH="$bundles/nvke-cni-ovn-charts-2.4.2_2.4.2_${arch}.deb" \
+CAPD_CNI_IMAGES_DEB_PATH="$bundles/nvke-cni-ovn-images-2.4.2_2.4.2_${arch}.deb" \
+CAPD_HELM_DEB_PATH="$bundles/nke-e2e-helm.deb" \
+  bash hack/capd-kindest-node/build-image.sh
+
+cd ..
+BASE_IMAGE=cwe-capd-kindest-node:v1.37.0 IMAGE=registry.example.com/nvke/podvm-node:1.37.0 \
+  cluster-api-provider-podvm/node-image/build-image.sh
+```
+
+The first command of that section does not run again, because its files are
+still in `controller/.local/podvm-bundles`. The two commands above ran for
+`v1.37.0` on amd64 and on arm64. The make target `capd-image` gives both
+variables to the script too, as in
+`make -C controller capd-image CAPD_KINDEST_NODE_TAG=v1.37.0 CAPD_KINDEST_NODE_IMAGE=cwe-capd-kindest-node:v1.37.0`.
+That form is from the Makefile, not tested.
 
 ## What the image adds to the base image
 
@@ -216,6 +256,23 @@ The build host needs a C compiler, `make`, `patch`, `flex`, `bison`, `yq` and
 the headers of `libelf`. `tools/packaging/static-build/kernel/Dockerfile` of
 Kata has the full package list. The result is
 `out/opt/kata/share/kata-containers/vmlinux-6.18.62-211`.
+
+On Ubuntu 24.04 the packages `flex`, `bison` and `libelf-dev` give three of
+these tools, and the packages `docker.io` and `docker-buildx` give the Docker
+of the image builds. Two tools do not come from a package of that system:
+
+- **Go.** The image builds compile the node agent and `podvm-bootstrap` on the
+  host. This repository asks for Go 1.27.4 (`go.work`), and the Go package of
+  Ubuntu 24.04 has version 1.22. Take Go from go.dev and put it on the search
+  path.
+- **`yq`.** The package `yq` of Ubuntu 24.04 is another program than the one
+  that the kernel build of Kata calls. Kata installs the `yq` of
+  `github.com/mikefarah/yq` with its script `ci/install_yq.sh`. Put that
+  program on the search path.
+
+One run on Ubuntu 24.04 on arm64 did the three builds of this page with these
+five packages, Go 1.27.4 and `yq` v4.54.3. That machine had `git`, `make`,
+`patch`, `curl` and a C compiler before the run.
 
 ### The Kata handler and the RuntimeClass
 
