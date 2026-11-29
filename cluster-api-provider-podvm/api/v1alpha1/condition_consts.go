@@ -87,21 +87,24 @@ const (
 	WaitingForPodReason = "WaitingForPod"
 
 	// FailureDomainUnavailableReason means the scheduler of the host cluster
-	// cannot place the pod of the machine, and the owner Machine names a
-	// failure domain. The pod must run in that failure domain, so the failure
-	// domain has no room for this machine. The message names the failure
-	// domain and carries the text of the scheduler.
+	// cannot place the pod of the machine, and the pod has the node rule of a
+	// failure domain: the one that the owner Machine named when the provider
+	// made the pod. The pod must run in that failure domain, so the failure
+	// domain has no room for this machine. The message starts with
+	// failure domain "<name>": for the failure domain of the pod, and it
+	// carries the text of the scheduler.
 	//
 	// The NVKE controller reads this reason. It places a control plane node
 	// that waits too long with this reason in another failure
 	// domain. So the text is a contract, and the provider sets it for no
-	// other state.
+	// other state. The start of the message is a contract too: a caller that
+	// moves a Machine to another failure domain matches the name in it.
 	FailureDomainUnavailableReason = "FailureDomainUnavailable"
 
 	// PodUnschedulableReason means the scheduler of the host cluster cannot
-	// place the pod of the machine, and the owner Machine names no failure
-	// domain. No node of the host cluster can take the pod. The message
-	// carries the text of the scheduler.
+	// place the pod of the machine, and the pod has the node rule of no
+	// failure domain. No node of the host cluster can take the pod. The
+	// message carries the text of the scheduler.
 	PodUnschedulableReason = "PodUnschedulable"
 
 	// WaitingForNodeAgentReason means the pod runs and the node agent in it
