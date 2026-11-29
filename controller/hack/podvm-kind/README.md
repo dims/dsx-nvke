@@ -373,6 +373,24 @@ when the first control plane node is up. The other nodes join after that.
 kubeconfig of the cluster, and `kubectl --kubeconfig <file> get nodes` shows
 each node when it has joined.
 
+## 8. Delete a control plane pod
+
+The provider makes a lost pod again, with no request to NVKE:
+
+```bash
+kubectl --context kind-podvm -n podvm-clusters get pods -o wide
+POD=$(kubectl --context kind-podvm -n podvm-clusters get pods -o name | head -n 1)
+kubectl --context kind-podvm -n podvm-clusters delete $POD
+kubectl --context kind-podvm -n podvm-clusters get pods -o wide --watch
+```
+
+The last command runs until Ctrl-C. A new pod comes with the same name, on the
+same kind worker. Its node is Ready again in
+`kubectl --kubeconfig <file> get nodes -o wide`, with the same name and the
+same address.
+[A lost pod and a reboot](../../../cluster-api-provider-podvm/README.md#a-lost-pod-and-a-reboot)
+says what the provider does.
+
 ## Clean up
 
 Delete each tenant cluster with `nvkectl delete cluster` first, and stop the
