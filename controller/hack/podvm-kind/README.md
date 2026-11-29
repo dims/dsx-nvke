@@ -17,6 +17,7 @@ same set on one Linux machine, in a kind cluster, so that the
 | `kata-deploy-image.sh` | Builds that image on arm64: the image of Kata with the one configuration file more |
 | `metallb.yaml` | The address pool of the control plane Service |
 | `local-static-provisioner-values.yaml` | Values for the local static provisioner: the storage class `podvm-block` |
+| `SCENARIOS.md` | Ten scenarios for the cluster of this page, each with its commands and a pass rule |
 
 This page is for the defaults of `up.sh`. The script reads more variables than
 this page names, and its first lines have each of them. The page has the names
@@ -407,6 +408,11 @@ when the first control plane node is up. The other nodes join after that.
 `nvkectl get kubeconfig podvm-example --output-file <file>` writes the
 kubeconfig of the cluster, and `kubectl --kubeconfig <file> get nodes` shows
 each node when it has joined.
+
+[Scenarios on the kind host cluster](SCENARIOS.md) has ten scenarios for this
+cluster, each with its commands and a pass rule. Its first scenario is the
+create of this section, and its last one is the delete. Sections 8 and 9 below
+are two of them in short.
 
 ## 8. Delete a control plane pod
 
