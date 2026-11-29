@@ -271,3 +271,67 @@ kc -n kube-system exec etcd-$N -- etcdctl --endpoints=https://127.0.0.1:2379 \
   `UpdateFailed` after 30 minutes, and `etcdEncrypted` stays `false`.
   [The base image](../../../cluster-api-provider-podvm/node-image/README.md#the-base-image)
   says how to check the version in the image.
+
+## Scenario 7, upgrade the Kubernetes version
+
+NVKE upgrades the control plane to a new Kubernetes version. A node runs only
+the version that its image carries, so the scenario builds a second pair of
+images first.
+
+[A second Kubernetes version](../../../cluster-api-provider-podvm/node-image/README.md#a-second-kubernetes-version)
+of the node image README has the command for the base image
+`cwe-capd-kindest-node:v1.37.0`. Run that command, up to its line `cd ..`.
+Then:
+
+```bash
+cd $NVKE
+BASE_IMAGE=cwe-capd-kindest-node:v1.37.0 IMAGE=podvm-node:v1.37.0 cluster-api-provider-podvm/node-image/build-image.sh
+load podvm-node:v1.37.0
+{ echo 'controlPlaneKubernetesVersion: "1.37.0"'; template podvm-node:v1.37.0; } | nvkectl patch cluster podvm-example --patch-file -
+```
+
+- **See.** NVKE replaces each control plane node. `kc get nodes` shows
+  `v1.37.0` on the three control plane nodes, and the cluster is
+  `Provisioned`. The worker keeps its version. The loop of scenario 5 prints
+  no `FAIL` during the upgrade. In one run on amd64 it printed `FAIL` two
+  times in 760 calls, at a time when etcd was slow on the one disk of the
+  machine. [Known obstacles](README.md#known-obstacles) of the README has
+  that case.
+- **If not.**
+  `kh -n nvke-controller logs deployment/nvke-controller --since=5m | grep 'Activity error'`
+  shows the reason of a step that fails.
+  [Change the Kubernetes version](../../../cluster-api-provider-podvm/README.md#change-the-kubernetes-version)
+  has the rules of this request.
+
+The load of a second node image takes 14 to 16 G of disk in the four kind
+nodes.
+
+## Scenario 8, workers from the simulator
+
+NVKE adds a pool of workers to the cluster, makes a new worker after the
+delete of one, and reboots a worker. Each worker is a container of the
+simulator.
+
+```bash
+ID=$(nvkectl get clusters podvm-example -o json | jq -r '.[0].id')
+sed "s/^clusterID: .*/clusterID: $ID/" $NVKE/cli/examples/podvm-nico-mock-nodepool.yaml | nvkectl create nodepool -f -
+nvkectl patch nodepool extra-workers --cluster podvm-example --patch 'desiredNodeCount: 2'
+nodes                                        # wait for three workers with True
+curl -X DELETE -H "Authorization: Bearer $TOKEN" "$API/api/nodes/<ID of one worker>"
+kc get node <name of another worker> -o jsonpath='{.status.nodeInfo.bootID}{"\n"}'
+kc label node <name of that worker> nvke.nvidia.com/reboot=try-1
+```
+
+- **See, add.** The new workers join and are Ready. `docker ps` shows one
+  container for each worker.
+- **See, remove.** The worker leaves the cluster, and its container is gone.
+  NVKE makes a new worker, because the pool still asks for its count.
+- **See, reboot.** The Node is not Ready for a short time. Then it is Ready
+  with another boot ID.
+- **If not.** The log of the simulator is
+  `~/.local/state/podvm-kind/nico-sim/nico-sim.log`.
+
+A worker of the simulator runs the Kubernetes version of its image, v1.36.4,
+also after scenario 7, where `nvkectl get nodepools --cluster podvm-example`
+shows 1.37.0 for the new pool. A lower count of a pool removes no node. Only a
+node delete does. The label is the reboot request of NVKE.
