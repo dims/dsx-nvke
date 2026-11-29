@@ -143,6 +143,7 @@ exist.
 | Pod VM Cluster API provider | [../cluster-api-provider-podvm/README.md](../cluster-api-provider-podvm/README.md) |
 | CAPD reboot test helper | [../controller/hack/capd-reboot-controller/README.md](../controller/hack/capd-reboot-controller/README.md) |
 | Node image of the pod VM provider | [../cluster-api-provider-podvm/node-image/README.md](../cluster-api-provider-podvm/node-image/README.md) |
+| Kind host cluster for the pod VM provider | [../controller/hack/podvm-kind/README.md](../controller/hack/podvm-kind/README.md) |
 
 Deeper module documentation:
 
