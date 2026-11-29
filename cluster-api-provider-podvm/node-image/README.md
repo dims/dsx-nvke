@@ -90,7 +90,7 @@ image to a registry of the host cluster, and name it in
 
 | File | Difference from the base image | Kind |
 |---|---|---|
-| `podvm-entrypoint` | The entry point. It mounts the two volumes, keeps node state on the `/var` volume, sets the kernel values that a node needs, checks the hostname, and starts the entry point of the base image | Contract |
+| `podvm-entrypoint` | The entry point. It mounts the two volumes, keeps node state on the `/var` volume, sets the kernel values that a node needs, checks the hostname, waits for a right clock, and starts the entry point of the base image | Contract |
 | `format-if-empty` | It makes ext4 on a volume device, and only when the device proves to be empty | Contract |
 | `clock/` | The program `wait-for-clock`. It waits until the clock of a machine with no RTC is synchronized | For a guest with no RTC |
 | `bootstrap/`, `units/podvm-bootstrap*.service` | The program `podvm-bootstrap` and its two units apply the bootstrap data | Contract |
