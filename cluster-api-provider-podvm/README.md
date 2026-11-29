@@ -712,6 +712,52 @@ placeholder for a value of your site.
 A test checks each object of the provider against the schema of its generated
 CRD, and that the five files name each other.
 
+### Check the pod network after a create
+
+The NVKE controller does not check the pod network between the nodes. A
+cluster can be provisioned, with each node Ready, while pods on two nodes do
+not reach each other. So after each create, run one pod on each node of the
+new cluster, and call each pod from each pod. `<KUBECONFIG>` is the kubeconfig
+of the new cluster.
+
+```bash
+export KUBECONFIG=<KUBECONFIG>
+kubectl apply -f - <<'EOF'
+apiVersion: apps/v1
+kind: DaemonSet
+metadata: {name: web}
+spec:
+  selector: {matchLabels: {app: web}}
+  template:
+    metadata: {labels: {app: web}}
+    spec:
+      tolerations: [{operator: Exists}]
+      containers:
+        - name: web
+          image: registry.k8s.io/e2e-test-images/agnhost:2.47
+          args: [netexec, --http-port=8080]
+---
+apiVersion: v1
+kind: Service
+metadata: {name: web}
+spec: {selector: {app: web}, ports: [{port: 8080}]}
+EOF
+kubectl rollout status daemonset/web
+for p in $(kubectl get pods -l app=web -o name); do
+  for ip in $(kubectl get pods -l app=web -o jsonpath='{.items[*].status.podIP}'); do
+    kubectl exec "$p" -- /agnhost connect "$ip:8080" --timeout=3s && echo "$p to $ip ok"
+  done
+  kubectl exec "$p" -- /agnhost connect web:8080 --timeout=3s && echo "$p to the Service ok"
+done
+kubectl delete daemonset/web service/web
+```
+
+A cluster with four nodes gives 16 lines for the pods and 4 lines for the
+Service, each with `ok`. The lines for the Service also show that the name
+service of the cluster answers. A pair of pods with no line has no path
+between its two nodes. For the causes, see
+[Find the cause of a fault](#find-the-cause-of-a-fault).
+
 ### Roll to a new image
 
 A machine never gets a new image or a new size. To change one of them for the
@@ -1071,7 +1117,7 @@ cluster.
 | The hypervisor of a pod is killed when the guest uses all of its memory | The memory overhead of the RuntimeClass is too small for the hypervisor | Give the RuntimeClass more memory overhead |
 | The kubelet of a node does not start | The NVKE controller reserves more memory for the system and for Kubernetes than the guest has | Set `systemReservedMemory` in the request, see [Use with the NVKE controller](#use-with-the-nvke-controller) |
 | `ss -K` in a node ends with the exit code 0 and closes nothing | The guest kernel has no socket diagnostics with the destroy operation. The node agent then counts a connection as closed that is still open | Build the guest kernel with `INET_DIAG`, `INET_TCP_DIAG` and `INET_DIAG_DESTROY` |
-| A cluster is provisioned, each node is Ready, and pods on two nodes do not reach each other | The NVKE controller does not check the pod network between the nodes. The guest kernel has no Open vSwitch or no Geneve, or the node network does not connect the nodes with no address translation | Send a call from a pod on one node to a pod on another node after each create. Then check the guest kernel and [The node network](#the-node-network) |
+| A cluster is provisioned, each node is Ready, and pods on two nodes do not reach each other | The NVKE controller does not check the pod network between the nodes. The guest kernel has no Open vSwitch or no Geneve, or the node network does not connect the nodes with no address translation | Run the check of [Check the pod network after a create](#check-the-pod-network-after-a-create) after each create. Then check the guest kernel and [The node network](#the-node-network) |
 | A reboot request takes about 30 minutes | The NVKE controller tries a reboot in the guest first. That is a restart of the container in place, so the virtual machine stays and the boot ID does not change | Turn that reboot off, see [What the NVKE controller needs](#what-the-nvke-controller-needs) |
 
 The README of the node image has the causes on the Kata side and the settings
