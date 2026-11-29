@@ -391,6 +391,43 @@ same address.
 [A lost pod and a reboot](../../../cluster-api-provider-podvm/README.md#a-lost-pod-and-a-reboot)
 says what the provider does.
 
+## 9. Add workers
+
+`cli/examples/podvm-nico-mock-nodepool.yaml` is a request for one more pool of
+workers of the simulator. The request needs the ID of the cluster:
+
+```bash
+ID=$(nvkectl get clusters podvm-example -o json | jq -r '.[0].id')
+sed "s/^clusterID: .*/clusterID: $ID/" cli/examples/podvm-nico-mock-nodepool.yaml | nvkectl create nodepool -f -
+nvkectl patch nodepool extra-workers --cluster podvm-example --patch 'desiredNodeCount: 2'
+```
+
+The new workers join and are Ready, and `docker ps` shows one container for
+each worker. A worker of the simulator runs the Kubernetes version of its
+image.
+
+A lower count of a pool removes no node. Only a node delete does. The delete
+needs the ID of the node, which the API lists:
+
+```bash
+curl -s -H "Authorization: Bearer $TOKEN" "$API/api/nodes?clusterName=podvm-example" \
+  | jq -r '.nodes[] | [.id, .name, .ip, .controlPlane, .conditions.kubernetesReady.status] | @tsv'
+curl -X DELETE -H "Authorization: Bearer $TOKEN" "$API/api/nodes/<ID of one worker>"
+```
+
+The `DELETE` call prints nothing, and NVKE answers 202. The worker leaves the
+cluster, and its container is gone. NVKE makes a new worker, because the pool
+still asks for its count.
+
+A label on the Node is the reboot request of NVKE:
+
+```bash
+kubectl --kubeconfig <file> get node <name of a worker> -o jsonpath='{.status.nodeInfo.bootID}{"\n"}'
+kubectl --kubeconfig <file> label node <name of that worker> nvke.nvidia.com/reboot=try-1
+```
+
+The Node is not Ready for a short time. Then it is Ready with another boot ID.
+
 ## Clean up
 
 Delete each tenant cluster with `nvkectl delete cluster` first, and stop the
