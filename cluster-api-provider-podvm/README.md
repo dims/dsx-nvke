@@ -375,13 +375,13 @@ a report never names a failure domain in which the scheduler did not try the
 pod. The Machine can name another failure domain at that time: for a moment
 after a caller moved the Machine, and for a pod that stays, see
 [Placement](#placement). The caller then finds no report about the failure
-domain that the Machine names, and it does not move the node again.
+domain that the Machine names, and it does not move the Machine again.
 
 The provider does not look at the cause. Each pod that the scheduler cannot
 place gets `FailureDomainUnavailable` when the pod has the node rule of a
 failure domain, also when no host node at all can take the pod. A caller that
-moves the node then tries each other failure domain for nothing. This is from
-the code, not tested.
+answers the reason with another failure domain then tries each one for
+nothing. This is from the code, not tested.
 
 The provider does not pick another failure domain. While the Machine names the
 failure domain of the pod, the provider leaves the pod to the scheduler. When
@@ -395,21 +395,31 @@ of `PodScheduled`, for example `SchedulerError`, is not reported this way.
 `FailureDomainUnavailable` is a contract with the NVKE controller. Cluster API
 copies the `Ready` condition of the `PodVMMachine` into the
 `InfrastructureReady` condition of the Machine, with the same status, reason
-and message. The NVKE controller reads the reason there. When a control plane
-node that never ran waits for 15 minutes with that reason, and the cluster has
-another failure domain, the NVKE controller deletes the node and makes a new
-one in another failure domain. It then does not use the first failure domain
-for 3 hours. It also shows the message as the pending message of the node. The
-provider sets this reason for no other state. The move needs an NVKE controller
-that reads the reason, see
+and message. The NVKE controller reads the reason there. The provider sets
+this reason for no other state.
+
+What follows the report is the rule of the NVKE controller, and each time in
+it is a time of the NVKE controller. The provider reports, and it has no
+timer for this state. The rule is this. When a control plane node that never
+ran waits for 15 minutes with that reason, and the cluster has another failure
+domain, the NVKE controller gives up on the node. It deletes the node and
+makes a new node in another failure domain. It then does not use the first
+failure domain for 3 hours. It also shows the message as the pending message
+of the node. The rule needs an NVKE controller that reads the reason, see
 [What the NVKE controller needs](#what-the-nvke-controller-needs).
 
-The provider also works with a caller that moves a Machine to another failure
+For those 3 hours a rollout and a replace have one failure domain less for
+their new nodes, and a new node waits when no other failure domain has room.
+So in a test, fill a failure domain after each rollout of the test and not
+before one.
+
+The provider also follows a caller that moves a Machine to another failure
 domain in place and deletes nothing. The same machine then keeps its address
 and its claims, and only the pod is made again, see [Placement](#placement).
 Right after such a move the condition can still hold the report about the
 failure domain that the node just left. The start of the message is there for
-this case.
+this case. The NVKE controller in this repository is no such caller. Its rule
+makes a new node.
 
 The new node can land on a host node that already has a control plane node of
 the cluster, because the spread rule of the pods is a preference.
