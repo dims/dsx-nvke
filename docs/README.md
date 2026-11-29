@@ -140,7 +140,10 @@ exist.
 | `nico-sim` VM and container simulator | [../controller/nico-sim/README.md](../controller/nico-sim/README.md) |
 | Reference node OS image | [../os-image/README.md](../os-image/README.md) |
 | Cluster API provider | [../cluster-api-provider-provisioned/README.md](../cluster-api-provider-provisioned/README.md) |
+| Pod VM Cluster API provider, which runs control plane nodes as Kata pods | [../cluster-api-provider-podvm/README.md](../cluster-api-provider-podvm/README.md) |
 | CAPD reboot test helper | [../controller/hack/capd-reboot-controller/README.md](../controller/hack/capd-reboot-controller/README.md) |
+| Node image of the pod VM provider, for control plane nodes as Kata pods | [../cluster-api-provider-podvm/node-image/README.md](../cluster-api-provider-podvm/node-image/README.md) |
+| Kind host cluster for the pod VM provider, the page to try control plane nodes as Kata pods on one machine | [../controller/hack/podvm-kind/README.md](../controller/hack/podvm-kind/README.md) |
 
 Deeper module documentation:
 
