@@ -340,6 +340,10 @@ func TestPodAffinityTurnsTheFailureDomainIntoANodeRule(t *testing.T) {
 				require.Empty(t, affinity.NodeAffinity.PreferredDuringSchedulingIgnoredDuringExecution)
 			}
 
+			// The provider reads the failure domain of a pod back from this
+			// rule, in each form of the rule.
+			require.Equal(t, test.failureDomain, podFailureDomain(&corev1.Pod{Spec: corev1.PodSpec{Affinity: affinity}}))
+
 			// The pods of one cluster prefer different host nodes. A strict
 			// rule would stop the extra pod of a rollout.
 			require.Empty(t, affinity.PodAntiAffinity.RequiredDuringSchedulingIgnoredDuringExecution)

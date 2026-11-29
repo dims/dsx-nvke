@@ -5,6 +5,7 @@ package controllers
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -75,7 +76,7 @@ func TestMachineReconcilerReportsAPodThatTheSchedulerCannotPlace(t *testing.T) {
 			schedulerReason: corev1.PodReasonUnschedulable,
 			schedulerText:   testSchedulerText,
 			wantReason:      infrav1.FailureDomainUnavailableReason,
-			wantMessage: `Pod test-pods/test-cp-a1b2 cannot be scheduled in the failure domain "host-3": ` +
+			wantMessage: `failure domain "host-3": Pod test-pods/test-cp-a1b2 cannot be scheduled: ` +
 				testSchedulerText,
 		},
 		{
@@ -92,7 +93,7 @@ func TestMachineReconcilerReportsAPodThatTheSchedulerCannotPlace(t *testing.T) {
 			scheduled:       corev1.ConditionFalse,
 			schedulerReason: corev1.PodReasonUnschedulable,
 			wantReason:      infrav1.FailureDomainUnavailableReason,
-			wantMessage: `Pod test-pods/test-cp-a1b2 cannot be scheduled in the failure domain "host-3": ` +
+			wantMessage: `failure domain "host-3": Pod test-pods/test-cp-a1b2 cannot be scheduled: ` +
 				"the scheduler gave no message",
 		},
 		{
@@ -130,6 +131,11 @@ func TestMachineReconcilerReportsAPodThatTheSchedulerCannotPlace(t *testing.T) {
 			require.Equal(t, test.wantReason, condition.Reason)
 			require.Equal(t, test.wantMessage, condition.Message)
 			require.Equal(t, machine.Generation, condition.ObservedGeneration)
+			if test.wantReason == infrav1.FailureDomainUnavailableReason {
+				// A caller that moves a Machine to another failure domain
+				// matches this start of the message.
+				require.True(t, strings.HasPrefix(condition.Message, `failure domain "`+test.failureDomain+`": `), condition.Message)
+			}
 
 			// The machine is not a node: nothing tells the NVKE controller
 			// where to call it. The address stays held for it.
@@ -241,6 +247,151 @@ func TestMachineReconcilerReportsALostPodWithNoPlaceAndKeepsTheNode(t *testing.T
 	}, machine.Status.Addresses)
 	require.Equal(t, testProviderID, machine.Spec.ProviderID)
 	require.True(t, *machine.Status.Initialization.Provisioned)
+}
+
+// The report names the failure domain in which the scheduler tried the pod.
+// That is the node rule of the pod. The Machine can name another failure
+// domain by then, and the pod was never tried there.
+func TestMachineReconcilerNamesTheFailureDomainOfThePodAndNotOfTheMachine(t *testing.T) {
+	const otherFailureDomain = "host-1"
+
+	tests := []struct {
+		name string
+		// builtFor is the failure domain of the Machine when the provider
+		// makes the pod, and namedNow is the one it names at the report.
+		builtFor        string
+		namedNow        string
+		wantReason      string
+		wantMessage     string
+		wantNotInReport string
+	}{
+		{
+			name:       "the Machine names another failure domain",
+			builtFor:   testFailureDomain,
+			namedNow:   otherFailureDomain,
+			wantReason: infrav1.FailureDomainUnavailableReason,
+			wantMessage: `failure domain "host-3": Pod test-pods/test-cp-a1b2 cannot be scheduled: ` +
+				testSchedulerText,
+			wantNotInReport: otherFailureDomain,
+		},
+		{
+			name:       "the Machine names no failure domain any more",
+			builtFor:   testFailureDomain,
+			wantReason: infrav1.FailureDomainUnavailableReason,
+			wantMessage: `failure domain "host-3": Pod test-pods/test-cp-a1b2 cannot be scheduled: ` +
+				testSchedulerText,
+		},
+		{
+			name:            "the pod has no node rule, and the Machine names a failure domain",
+			namedNow:        otherFailureDomain,
+			wantReason:      infrav1.PodUnschedulableReason,
+			wantMessage:     "Pod test-pods/test-cp-a1b2 cannot be scheduled: " + testSchedulerText,
+			wantNotInReport: otherFailureDomain,
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			// The machine is provisioned and its pod was lost. The provider
+			// makes the pod again and leaves it to the scheduler.
+			reconciler, k8sClient := newMachineReconcilerInFailureDomain(t, test.builtFor)
+			reconcileUntilNodeAgentAnswers(t, reconciler, k8sClient, testMachineName)
+			require.NoError(t, k8sClient.Delete(context.Background(), getPod(t, k8sClient, testMachineName)))
+			reconcileMachine(t, reconciler, testMachineName)
+			setPodScheduled(t, k8sClient, testMachineName, corev1.ConditionFalse, corev1.PodReasonUnschedulable, testSchedulerText)
+			markKept(t, k8sClient, &corev1.Pod{}, testMachineName)
+
+			setMachineFailureDomain(t, k8sClient, testMachineName, test.namedNow)
+			reconcileMachine(t, reconciler, testMachineName)
+
+			condition := readyCondition(t, getInfraMachine(t, k8sClient, testMachineName))
+			require.Equal(t, metav1.ConditionFalse, condition.Status)
+			require.Equal(t, test.wantReason, condition.Reason)
+			require.Equal(t, test.wantMessage, condition.Message)
+			if test.wantNotInReport != "" {
+				require.NotContains(t, condition.Message, test.wantNotInReport)
+			}
+
+			// The pod of a provisioned machine stays as it is.
+			requireKept(t, k8sClient, &corev1.Pod{}, testMachineName)
+		})
+	}
+}
+
+// setMachineFailureDomain plays the part of a caller that moves a Machine to
+// another failure domain in place: it changes spec.failureDomain of the
+// Machine and deletes nothing.
+func setMachineFailureDomain(t *testing.T, k8sClient client.Client, name, failureDomain string) {
+	t.Helper()
+	owner := &clusterv1.Machine{}
+	require.NoError(t, k8sClient.Get(context.Background(), client.ObjectKey{Namespace: testNamespace, Name: name}, owner))
+	owner.Spec.FailureDomain = failureDomain
+	require.NoError(t, k8sClient.Update(context.Background(), owner))
+}
+
+// The provider reads the failure domain of a pod from the node rule that it
+// wrote. A pod of an earlier version of the provider has the same rule.
+func TestPodFailureDomain(t *testing.T) {
+	podWithTerms := func(terms ...corev1.NodeSelectorTerm) *corev1.Pod {
+		return &corev1.Pod{Spec: corev1.PodSpec{Affinity: &corev1.Affinity{NodeAffinity: &corev1.NodeAffinity{
+			RequiredDuringSchedulingIgnoredDuringExecution: &corev1.NodeSelector{NodeSelectorTerms: terms},
+		}}}}
+	}
+	// A requirement that an admission step of the host cluster added.
+	archRequirement := corev1.NodeSelectorRequirement{
+		Key: "kubernetes.io/arch", Operator: corev1.NodeSelectorOpIn, Values: []string{"arm64"},
+	}
+
+	tests := []struct {
+		name string
+		pod  *corev1.Pod
+		want string
+	}{
+		{name: "no affinity", pod: &corev1.Pod{}, want: ""},
+		{
+			name: "the spread rule of the pods only",
+			pod:  &corev1.Pod{Spec: corev1.PodSpec{Affinity: &corev1.Affinity{PodAntiAffinity: &corev1.PodAntiAffinity{}}}},
+			want: "",
+		},
+		{
+			name: "a node preference and no required rule",
+			pod:  &corev1.Pod{Spec: corev1.PodSpec{Affinity: &corev1.Affinity{NodeAffinity: &corev1.NodeAffinity{}}}},
+			want: "",
+		},
+		{
+			name: "the rule of the default label key",
+			pod:  podWithTerms(nodeTerm("topology.kubernetes.io/zone", "zone-a"), nodeTerm("kubernetes.io/hostname", "zone-a")),
+			want: "zone-a",
+		},
+		{
+			name: "the rule of a cluster with the host name label as the key",
+			pod:  podWithTerms(nodeTerm("kubernetes.io/hostname", "host-2")),
+			want: "host-2",
+		},
+		{
+			name: "another requirement in each term",
+			pod: podWithTerms(
+				corev1.NodeSelectorTerm{MatchExpressions: []corev1.NodeSelectorRequirement{
+					archRequirement, nodeTerm("example.com/rack", "rack-7").MatchExpressions[0],
+				}},
+				corev1.NodeSelectorTerm{MatchExpressions: []corev1.NodeSelectorRequirement{
+					archRequirement, nodeTerm("kubernetes.io/hostname", "rack-7").MatchExpressions[0],
+				}},
+			),
+			want: "rack-7",
+		},
+		{
+			name: "a rule that the provider did not write",
+			pod:  podWithTerms(corev1.NodeSelectorTerm{MatchExpressions: []corev1.NodeSelectorRequirement{archRequirement}}),
+			want: "",
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			require.Equal(t, test.want, podFailureDomain(test.pod))
+		})
+	}
 }
 
 func TestPodUnschedulable(t *testing.T) {
