@@ -380,6 +380,20 @@ runs. `up.sh sim` waits for the answer of the simulator and ends with no
 error. The log of the simulator is
 `~/.local/state/podvm-kind/nico-sim/nico-sim.log`.
 
+`up.sh sim` asks the simulator from the machine. CAPNICo asks it from a pod,
+and a firewall of the machine can drop that path. `up.sh` has two more steps
+for the simulator, and both end with no error when all is well:
+
+```bash
+controller/hack/podvm-kind/up.sh sim-probe
+controller/hack/podvm-kind/up.sh sim-check
+```
+
+`sim-probe` asks the simulator from a pod of the host cluster. `sim-check`
+ends with an error when the process of the simulator is gone or does not
+answer. Nothing starts the simulator again, so run `sim-check` when a worker
+does not come.
+
 A worker is a privileged container on the kernel of the machine, on the node
 network alone. The pod network of the tenant cluster needs the kernel module
 `openvswitch` there, and `up.sh sim` loads it.
