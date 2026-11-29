@@ -259,8 +259,21 @@ on arm64. The reasons for the settings:
   volume through the page cache of the host, and those pages count in the
   cgroup of the pod. A write burst in the guest can then get the hypervisor
   killed.
-- **`image`.** The guest image must have a Kata agent with the two changes
-  below.
+- **`image`.** The guest image must have a Kata agent with the changes below.
+
+On arm64 that release has Cloud Hypervisor and a Rust runtime that drives it,
+but not the whole path. Its kata-deploy image for arm64 holds both programs,
+and its installer knows the shim `clh-runtime-rs` there. The image has no
+`configuration-clh-runtime-rs.toml`, because the release build makes that file
+for amd64 only, and the chart lists the shim for amd64 only. So a host cluster
+on arm64 needs a kata-deploy image with that file, and `arm64` in
+`shims.clh-runtime-rs.supportedArches` of the chart values. The Makefile of the
+Rust runtime makes the file when `CLHCMD=cloud-hypervisor` is on its command
+line, and no value in the file depends on the architecture.
+
+The image ran on arm64 with QEMU too, which that release has complete there.
+The base configuration is then `qemu-runtime-rs`, and the section of the
+drop-in is `[hypervisor.qemu]`, with the same three settings.
 
 ### The Kata agent
 
@@ -280,6 +293,15 @@ two changes for that. Neither is in a release of Kata Containers.
   probe, so no control plane pod gets ready. Kata Containers pull request 13627
   has such a change.
 
+On arm64 with Cloud Hypervisor the agent needs a third change, for a block
+volume. Kata gives a block volume to a guest as a disk that comes after the
+boot. A Cloud Hypervisor guest on arm64 boots with a device tree and gets no
+event for such a disk, and the agent looks for the disk under the PCI root that
+QEMU has. With the change the agent looks at the PCI bus again, and it knows
+the PCI root of Cloud Hypervisor. Without the change a pod with a block volume
+does not start, and a node has two block volumes. No release of Kata Containers
+has that change either.
+
 ## What is not covered
 
 - No automated test runs the image in a pod. The automated checks are the unit
@@ -298,4 +320,5 @@ two changes for that. Neither is in a release of Kata Containers.
 - The join token of a node works one time. A node that is down for longer than
   the life of its SPIRE identity cannot get a new identity.
 - The entry point needs both volume devices, also for a worker.
-- Not tested: IPv6, and a runtime that is not Kata.
+- Not tested: IPv6, a hypervisor other than Cloud Hypervisor and QEMU, and a
+  runtime that is not Kata.
