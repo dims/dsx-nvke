@@ -810,6 +810,19 @@ with three control plane nodes, raise the count first:
 3. When the new node is joined, set the count back to 3. The NVKE controller
    removes one node.
 
+The delete needs the ID of the node. This call lists the control plane nodes
+of a cluster:
+
+```bash
+curl -s "<API_URL>/api/nodes?clusterName=<CLUSTER_NAME>&controlPlane=true" \
+  | jq -r '.nodes[] | [.id, .name, .ip, .conditions.kubernetesReady.status] | @tsv'
+```
+
+Each line has the ID, the name and the address of one node, and `True` when
+the kubelet of the node reports Ready. Run the call again after each step, to
+see when a new node is joined and when a node is gone. `<API_URL>` and the API
+token are those of [Roll to a new image](#roll-to-a-new-image).
+
 ```bash
 curl -X PATCH "<API_URL>/api/clusters/<CLUSTER_ID>" \
   -H 'Content-Type: application/json' \
