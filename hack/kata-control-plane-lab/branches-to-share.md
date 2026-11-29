@@ -1,6 +1,6 @@
 # Branches to share: NVKE control plane nodes as Kata pods
 
-Last update: 2026-11-28, 18:22 local time. Each tip in the state table was the tip of its branch on the fork at that time (fetched at 18:22).
+Last update: 2026-11-28, 19:28 local time. Each tip in the state table was the tip of its branch on the fork at that time (fetched at 18:22).
 
 This page lists the only branches that the larger team needs. Each of the eleven is meant to become one pull request. No pull request is open yet. A twelfth branch, `feat/podvm-arm64`, held the fixes for arm64 while the first run on an arm64 machine went on. Its commits are in branches 9 and 11 since 2026-11-28, and the branch was deleted on the fork at 16:52 on that day. One more branch, `integration/control-plane-kata-pods`, holds the commits of the ten NVKE branches together, for a person who wants to try the feature. It is not for a pull request. Every other branch on the two forks is lab material and is not for sharing.
 
@@ -491,3 +491,8 @@ Each commit keeps what a reader on amd64 gets: the commands print and select the
   - Scenario 10 passed: no cluster after 62 seconds, each volume free after 79 seconds. The clean up passed: `down.sh` took 15 seconds.
   - The whole pass took 2 hours, 11 minutes and 59 seconds from the first clone to the end of the clean up. It used 32 GB of memory at the highest and 116 GB of disk above its start.
   - So the whole guide in one pass from one tip is proven on arm64. On amd64 each part passed, but not in one pass.
+- An experiment with Cloud Hypervisor on arm64, 18:19 to 19:27 on 2026-11-28 (`results/experiment-clh-arm64.md`). It is no part of a branch, and the branches keep QEMU on arm64.
+  - The kata-deploy image of Kata 4.4.0 for arm64 already has the Cloud Hypervisor program and a Rust shim with the Cloud Hypervisor code. It lacks one file, the configuration of the Rust runtime for Cloud Hypervisor, which the Makefile of Kata makes with one variable.
+  - With that file a plain Kata pod runs on Cloud Hypervisor. A control plane node does not: a block volume comes to the guest as a disk after the boot, and that disk does not arrive. The cause is in the Kata agent in the guest. On arm64 such a guest boots with a device tree and gets no event for the new disk, and the agent looks for the PCI root under the name that QEMU gives it.
+  - With a change of 9 added lines in the Kata agent, the first cluster came up on Cloud Hypervisor on arm64, and scenarios 3, 4, 5 and 10 passed, with no failed call of 769. Four nodes were Ready after 247 seconds (229 on QEMU).
+  - So Cloud Hypervisor on arm64 needs three changes upstream in Kata: one line in the arm64 options of the Rust runtime, `arm64` in one list of the chart, and the change of the agent. Not run on it: scenarios 2, 6, 7, 8 and 9.
