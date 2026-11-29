@@ -370,12 +370,35 @@ on arm64. The reasons for the settings:
 - **`overhead`.** The hypervisor runs in the cgroup of the pod, and its own
   memory counts there. The chart default for this runtime is 130Mi. With too
   little overhead the cgroup kills the hypervisor when the guest uses all of
-  its memory.
+  its memory. In a test with a memory limit of 8Gi the guest filled its memory
+  by reading. The cgroup killed the hypervisor with 130Mi, and the hypervisor
+  ran on with 192Mi and with 256Mi. A rule from that test is 100Mi plus 2
+  percent of the memory limit, so 512Mi covers a limit up to about 20Gi. The
+  largest limit of the test was 12Gi, and most cases ran one time.
 - **`block_device_cache_direct`.** Without it the hypervisor writes a block
   volume through the page cache of the host, and those pages count in the
   cgroup of the pod. A write burst in the guest can then get the hypervisor
-  killed.
+  killed. In a test with a memory limit of 8Gi and 512Mi of overhead the guest
+  wrote 3 GiB to a block volume after it filled its memory by reading. Without
+  the setting the cgroup killed the hypervisor in 3 of 3 runs. With the
+  setting the hypervisor ran on in 3 of 3 runs. More overhead did not help
+  without the setting, because the same write got the hypervisor killed with
+  2Gi of overhead too. The setting costs a little sync time. In a fio test
+  with the write pattern of etcd one `fdatasync` took 2.88 ms on average with
+  the setting and 2.71 ms without it.
+- **`baseConfig`.** The base configuration is the one of the Rust runtime,
+  because the Go runtime of that release runs the hypervisor outside the
+  cgroup of the pod. No memory limit holds the hypervisor then, and the kubelet
+  does not count the memory of the guest for the pod. In a test the cgroup of
+  such a pod showed no memory use. The Go runtime also needs one more setting
+  for direct I/O, `block_device_cache_set = true`. That setting is from the
+  code of that release, not tested.
 - **`image`.** The guest image must have a Kata agent with the changes below.
+
+The tests behind these numbers ran on one amd64 machine with that release and
+Cloud Hypervisor, and with the Rust runtime but for the test of the Go runtime.
+The host cluster had one node, and each block volume was a loop device over a
+file.
 
 On arm64 that release has Cloud Hypervisor and a Rust runtime that drives it,
 but not the whole path. Its kata-deploy image for arm64 holds both programs,
