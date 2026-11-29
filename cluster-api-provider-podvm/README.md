@@ -645,6 +645,11 @@ request:
 }
 ```
 
+This is the shape only, and it is no valid request. The objects with `{}` and
+the values with `...` are left out. A complete request is
+[`nvke-cluster-request.json`](config/samples/nvke-cluster-request.json), see
+[Samples](#samples).
+
 Set `controlPlaneConfig.systemReservedMemory` to a small value. The default is
 `16Gi` for the system, with `2Gi` more for Kubernetes. A pod of 6Gi or 8Gi has
 less memory than that, and the kubelet does not start.
