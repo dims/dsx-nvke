@@ -6,8 +6,8 @@ stack on one Linux machine. This page has ten scenarios for one cluster there,
 rule with the name "See", and a line "If not" for a fault.
 
 The commands of this page are those of runs that passed on amd64. On arm64
-scenarios 1 and 3 passed with these commands, and the other scenarios did not
-run there.
+scenarios 1, 3 and 10 passed with these commands, and the other scenarios did
+not run there.
 
 ## Before the first scenario
 
@@ -334,3 +334,113 @@ A worker of the simulator runs the Kubernetes version of its image, v1.36.4,
 also after scenario 7, where `nvkectl get nodepools --cluster podvm-example`
 shows 1.37.0 for the new pool. A lower count of a pool removes no node. Only a
 node delete does. The label is the reboot request of NVKE.
+
+## Scenario 9, a full failure domain
+
+NVKE gives up on a control plane node that waits with
+`FailureDomainUnavailable`, and makes a new node in another failure domain.
+Each kind worker is one failure domain. It has two volume places, and a
+control plane node holds one.
+
+Run this scenario last before the delete. [The order of the scenarios](#the-order-of-the-scenarios)
+says why.
+
+Check with `kh -n podvm-clusters get pods -o wide` that `podvm-worker` runs one
+control plane pod. Give the node image that the control plane runs a second
+name, take the second place of `podvm-worker` with a plain pod, then roll the
+control plane to the second name:
+
+```bash
+NOW=$(kh -n podvm-clusters get pods -l cluster.x-k8s.io/control-plane -o jsonpath='{.items[0].spec.containers[0].image}' | sed 's#.*/##')
+docker tag $NOW $NOW-x && load $NOW-x
+kh -n podvm-clusters apply -f - <<'EOF'
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: {name: blocker-var}
+spec: {storageClassName: podvm-block, volumeMode: Block, accessModes: [ReadWriteOnce], resources: {requests: {storage: 20Gi}}}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: {name: blocker-etcd}
+spec: {storageClassName: podvm-block, volumeMode: Block, accessModes: [ReadWriteOnce], resources: {requests: {storage: 8Gi}}}
+---
+apiVersion: v1
+kind: Pod
+metadata: {name: blocker}
+spec:
+  nodeSelector: {kubernetes.io/hostname: podvm-worker}
+  containers:
+    - name: pause
+      image: registry.k8s.io/pause:3.10
+      volumeDevices: [{name: var, devicePath: /dev/blocker-var}, {name: etcd, devicePath: /dev/blocker-etcd}]
+  volumes:
+    - {name: var, persistentVolumeClaim: {claimName: blocker-var}}
+    - {name: etcd, persistentVolumeClaim: {claimName: blocker-etcd}}
+EOF
+template $NOW-x | nvkectl patch cluster podvm-example --patch-file -
+kh -n nvke-system get podvmmachines --watch
+```
+
+- **See.** One machine shows the reason `FailureDomainUnavailable`, and its
+  pod stays Pending. The rule of NVKE is 15 minutes with that reason. Then
+  NVKE gives up on that node, deletes it and makes a new one on another kind
+  worker. In a run the delete came about one minute after the 15 minutes,
+  because NVKE first tries to reset the node, which never ran. The rollout
+  then ends with three new nodes.
+- **If not.** If no machine shows the reason, the pod `blocker` does not hold
+  the second place. `kh -n podvm-clusters get pods -o wide` must show it as
+  Running on `podvm-worker`.
+  [A pod with no place](../../../cluster-api-provider-podvm/README.md#a-pod-with-no-place)
+  says what the provider and NVKE do.
+
+The status of the cluster does not show the wait. The machine that waits can
+be the first new machine of the rollout, and it can show the reason some
+seconds after the patch. `nvkectl get clusters podvm-example` then shows
+`Provisioned` for that whole wait, and `Recycling` only after it. When a later
+machine waits, the status is `Recycling` during the wait. So watch the
+machines of the provider, as the last command does.
+
+The wait can happen two times. The new node goes to a kind worker that already
+runs a control plane node. If NVKE has not yet replaced the old node of that
+worker, the worker is full then. A second machine then shows the reason
+`FailureDomainUnavailable`, and its pod stays Pending for the same time. The
+rollout took about 25 minutes with one wait and about 44 minutes with
+two.
+
+At the end one kind worker runs two control plane nodes and one runs none.
+NVKE avoids each kind worker that was full for 3 hours. A rollout in that time
+can find no kind worker with a free place, and it then does not go on. NVKE
+shows nothing of this, and the log of the controller is silent about it.
+
+After the scenario, remove the pod and its claims:
+
+```bash
+kh -n podvm-clusters delete pod/blocker pvc/blocker-var pvc/blocker-etcd
+```
+
+## Scenario 10, delete the cluster
+
+One request to NVKE removes each part of the cluster, and the volumes are free
+for the next cluster.
+
+```bash
+nvkectl delete cluster podvm-example
+nvkectl get clusters
+kh -n podvm-clusters get pods,pvc,service
+kh -n nvke-system get podvmclusters,podvmmachines
+kh get pv
+docker ps --format '{{.Names}}'
+```
+
+- **See.** No cluster, no pod, no claim, no Service and no provider object is
+  left. The twelve volumes of the class `podvm-block` have the status
+  `Available` again, with no step by hand. `kh get pv` prints 13 lines,
+  because the volume of the class `standard` of the SPIRE server stays.
+  `docker ps` shows the four kind nodes, and the build container of `buildx`
+  if an image build made one.
+- **If not.** For a cluster that stays, read
+  `kh -n nvke-controller logs deployment/nvke-controller`. For a volume that
+  does not get the status `Available`, read the logs of the pods in the
+  namespace `local-static-provisioner`.
+
+[Clean up](README.md#clean-up) of the README removes the host cluster.
