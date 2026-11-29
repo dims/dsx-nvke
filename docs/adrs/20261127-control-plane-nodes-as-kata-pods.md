@@ -58,6 +58,16 @@ The decision gives up the following:
 - For a real site, five points are not tested: workers with DPUs, control plane nodes with no pod network of the host cluster, a host cluster on OVN-Kubernetes, the identity path of a site, and etcd under the load of a real cluster. Each test used a kind cluster on one machine as the host cluster, and lab parts for the storage, the secondary network and the load balancer. The etcd numbers are from a load of simulated nodes. No CI lane runs a control plane node in a Kata pod.
 - Workers on bare metal in the same cluster are shown only with the NICo simulator. In the lab, one request on the `infra` path made a cluster with the control plane in pods and two workers that [nico-sim](../../controller/nico-sim/README.md) made as containers, through the NICo provider for Cluster API and with no change to NVKE. Pod traffic between the two kinds of node, the calls of each API server to the workers, a worker reboot and a delete passed. A pool on the `infra` path has none of the functions of the `nico` request object, and no test ran with real hardware. One risk for workers on real hardware is from the code and not tested. The OVN gateway settings are the same for each node of a cluster, and a control plane in pods installs OVN-Kubernetes with the settings of the container node image, which name a bridge `br-ex`. A machine with the reference image has no bridge of that name, so the OVN pod of such a worker can fail.
 
+The decision adds the following parts to carry:
+
+- **Guest kernel.** A guest kernel with 11 more options than the stock kernel of Kata Containers 4.4.0, 8 for the Open vSwitch datapath with Geneve and 3 for socket diagnostics. It needs a build for each Kata release and a copy on each host node, because the Kata installer does not bring it.
+- **Kata agent.** Three changes of the Kata agent that are in no release of Kata Containers, and a guest image that holds them. Two are for a container that runs systemd: a kill that reaches the processes in child cgroups, and an exec after systemd made child cgroups. Kata Containers has an issue that describes the first and a pull request with a change for the second. The third is for arm64 with Cloud Hypervisor, where the agent must find a disk that comes after the boot, and each block volume is such a disk.
+- **Kata image on arm64.** For Cloud Hypervisor on arm64, a Kata installer image of our own build, until a release of Kata Containers has the configuration file of Cloud Hypervisor with the Rust runtime for arm64. QEMU on arm64 needs neither that image nor the third change of the Kata agent.
+- **Node image.** A node image of its own for each Kubernetes version, beside the QCOW2 of `os-image/`.
+- **Host cluster.** Kata Containers with a custom runtime class that names the guest kernel and the guest image and sets direct I/O for block volumes, a storage driver for raw block volumes, a secondary network, and a load balancer for the endpoint.
+
+No workflow of this repository builds the guest kernel, the guest image, the Kata installer image for arm64 or the node image.
+
 ## Options considered
 
 - **A node as a Kata pod, through a new infrastructure provider (chosen):** keeps the node agent and the workflows, and adds no virtual machine operator to the host cluster.
