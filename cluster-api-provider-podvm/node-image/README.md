@@ -181,6 +181,70 @@ How the bootstrap data is applied:
 - No command runs a second time for a Machine. The commands stop at the first
   one that fails, where cloud-init goes on with the next one.
 
+## How to read a start
+
+The entry point writes to the log of the pod. Its own lines have the prefix
+`podvm-entrypoint:`, and the lines of a helper have the name of the helper. In
+five cases it stops the container with an error line, before systemd starts:
+
+| Error line | Cause |
+|---|---|
+| `the hostname ... is not PODVM_MACHINE_NAME` | The pod has no such variable, or its hostname is another name |
+| `... is not a block device` | The pod does not give `/dev/podvm-var` or `/dev/podvm-etcd` as a block device |
+| `format-if-empty: ... is not formatted` | The image cannot tell if the device is empty, so it formats nothing |
+| `the cgroup namespace is still not private` | The entry point did not get a cgroup namespace of its own |
+| `wait-for-clock: the machine has no RTC and no synchronized clock, the node does not start` | The machine has no RTC, and its clock was not synchronized after 60 s. [Kata on arm64](#kata-on-arm64) says which machine has no RTC |
+
+A start with no fault has one line of the entry point, from `wait-for-clock`,
+its last step before systemd. The line has one of two forms, after a date and
+a level:
+
+```text
+wait-for-clock: the machine has an RTC, no wait
+wait-for-clock: the machine has no RTC, waited for a synchronized clock waited=<time> clockBefore=<time> clock=<time>
+```
+
+`waited` is the time of the wait, `clockBefore` the clock at its start and
+`clock` the clock at its end.
+
+The bootstrap program writes to the journal of the node, in the unit
+`podvm-bootstrap.service` for the files and in the unit
+`podvm-bootstrap-final.service` for the commands. It keeps its state in three
+files on the `/var` volume. The first two are the markers, in the marker
+folder `/var/lib/podvm/bootstrap`:
+
+| File | Content |
+|---|---|
+| `/var/lib/podvm/bootstrap/machine` | The name of the Machine. The program writes it after the files of the first start |
+| `/var/lib/podvm/bootstrap/commands` | `started` from the first command on, and `done` after the last command |
+| `/var/lib/nico-containers/cloud-init/status` | `running`, `done` or `error`. `cloud-init status` prints this text |
+
+The files phase logs one line at each start:
+
+```text
+wrote the bootstrap files machine=<name> firstStart=<true or false> files=<number> written=<number>
+```
+
+`firstStart=true` is the first start for the Machine, and the program then
+writes each file. At a later start it writes only the files that are not on
+the `/var` volume. In the test runs a new pod on the volumes of its Machine
+logged `firstStart=false files=3 written=0`, with the bootstrap data of the
+NVKE controller.
+
+A phase that fails logs `bootstrap failed` with the cause and sets the status
+`error`, and its unit fails. What a later start does then:
+
+- A first start whose files phase failed runs again as a first start.
+- The commands do not run again. After a command that failed, the marker
+  `commands` stays `started`. Each later start then logs
+  `no command runs again` and sets the status `error`. The image has no way
+  back from that state. Replace the Machine, because a new Machine has new
+  volumes. The unit tests of `podvm-bootstrap` have this case.
+- A pod that stops while the commands run leaves the same marker, so each
+  later start ends in the same way. This case is from the code, not tested.
+- A command has no time limit. While a command hangs, the status stays
+  `running`. This is from the code too, not tested.
+
 ## The flags of the node agent
 
 The bootstrap data replaces the agent arguments of the base image. So the
@@ -216,6 +280,14 @@ does not know. So the build takes the three flags out of the drop-in when the
 node agent of the base image does not know them, and prints a notice. The image
 then has no gate: the readiness probe follows `/readyz` only, and a node leaves
 the Service when its API server stops and not before.
+
+A pod can run and have a `/readyz` that passes, and still not be ready. Then
+look for the gate file in the pod, for example with
+`kubectl exec <pod> -- cat /var/lib/nvke/control-plane-endpoint.gate`. A closed
+gate keeps the pod out of the Service until its owner opens it. The owner is a
+caller of the node agent or the node agent itself, and the text in the file
+says which. The file is on the `/var` volume, so a new pod for the same Machine
+starts with the gate closed too. That last point is from the code, not tested.
 
 ## What the host cluster and Kata must give
 
