@@ -6,7 +6,8 @@
 # Every value is an example. The node network of this sample is
 # 198.51.100.0/24, and the provider gives the pods the addresses of
 # 198.51.100.64/26. The load balancer gives the Service the fixed address
-# 203.0.113.10, which is the controlPlaneEndpoint of nvke-cluster-request.json.
+# 203.0.113.10, which is controlPlaneEndpoint.external.host of
+# nvke-cluster-request.json.
 #
 # With the NVKE controller, send the spec as infra.cluster of the cluster
 # request. The NVKE controller sets the name and the namespace itself.

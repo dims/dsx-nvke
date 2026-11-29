@@ -4,7 +4,10 @@
   "cniPlugin": "ovn-kubernetes",
   "cniVersion": "2.4.2",
   "etcdEncrypted": true,
-  "controlPlaneEndpoint": "203.0.113.10:6443",
+  "controlPlaneEndpoint": {
+    "type": "External",
+    "external": {"host": "203.0.113.10", "port": 6443}
+  },
   "network": {
     "podCIDR": "192.168.0.0/16",
     "serviceCIDR": "10.96.0.0/12"
