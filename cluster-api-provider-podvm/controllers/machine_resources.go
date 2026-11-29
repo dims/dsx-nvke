@@ -238,6 +238,16 @@ func podFailureDomain(pod *corev1.Pod) string {
 	return ""
 }
 
+// machineFailureDomain returns the failure domain for the pods of a machine:
+// the record of where the machine was placed when it has one, and the failure
+// domain that the owner Machine names before that. See recordFailureDomain.
+func machineFailureDomain(machine *infrav1.PodVMMachine, ownerMachine *clusterv1.Machine) string {
+	if machine.Status.FailureDomain != "" {
+		return machine.Status.FailureDomain
+	}
+	return ownerMachine.Spec.FailureDomain
+}
+
 // podWaitsInAnotherFailureDomain reports whether the pod of a machine waits
 // for a node with the node rule of another failure domain than the Machine
 // names now. The provider then makes the pod again, see reconcilePod.
@@ -258,10 +268,13 @@ func podFailureDomain(pod *corev1.Pod) string {
 //
 // The caller checks a fourth thing with a read of the API server: no volume
 // claim of the machine is bound. See boundClaim.
+//
+// A machine with a record of its failure domain never follows the Machine.
+// Its pods are built for the record, see machineFailureDomain.
 func podWaitsInAnotherFailureDomain(pod *corev1.Pod, machine *infrav1.PodVMMachine, ownerMachine *clusterv1.Machine) bool {
 	return pod.Spec.NodeName == "" &&
 		!ptr.Deref(machine.Status.Initialization.Provisioned, false) &&
-		podFailureDomain(pod) != ownerMachine.Spec.FailureDomain
+		podFailureDomain(pod) != machineFailureDomain(machine, ownerMachine)
 }
 
 // boundClaim returns the name of a volume claim of the machine that is bound
@@ -434,7 +447,7 @@ func (r *MachineReconciler) createPodResources(
 
 	logger.Info("Made the pod of the machine",
 		"pod", pod.Name, "podNamespace", pod.Namespace, "address", machine.Status.Address,
-		"failureDomain", ownerMachine.Spec.FailureDomain,
+		"failureDomain", machineFailureDomain(machine, ownerMachine),
 	)
 	return nil
 }
@@ -615,7 +628,8 @@ func buildClaim(
 // machine, its owner and the cluster, so a new pod for the same machine is the
 // same pod: same name, same claims, same address, same hardware address. Its
 // node rule follows the failure domain that the owner Machine names at that
-// time.
+// time, until the machine has a place. From then on it is the rule of the
+// recorded failure domain, see machineFailureDomain.
 func buildPod(
 	machine *infrav1.PodVMMachine,
 	ownerMachine *clusterv1.Machine,
@@ -703,7 +717,7 @@ func buildPod(
 			EnableServiceLinks:            ptr.To(false),
 			RestartPolicy:                 corev1.RestartPolicyAlways,
 			TerminationGracePeriodSeconds: ptr.To(int64(podTerminationGracePeriodSeconds)),
-			Affinity:                      podAffinity(ownerMachine, infraCluster),
+			Affinity:                      podAffinity(machine, ownerMachine, infraCluster),
 			Containers:                    []corev1.Container{container},
 			Volumes: []corev1.Volume{
 				{Name: varVolumeName, VolumeSource: corev1.VolumeSource{
@@ -734,11 +748,12 @@ func machineResourceList(resources infrav1.PodVMResources) corev1.ResourceList {
 
 // podAffinity places a pod.
 //
-// The failure domain of the Machine becomes a required node rule. The value
-// names a value of the failure domain label of the cluster, or a host node
-// when the cluster published its host nodes as failure domains. The rule
-// accepts both, so it does not depend on which of the two the cluster
-// published at the time.
+// The failure domain of the Machine becomes a required node rule. For a
+// machine that has a place it is the recorded failure domain instead, see
+// machineFailureDomain. The value names a value of the failure domain label
+// of the cluster, or a host node when the cluster published its host nodes as
+// failure domains. The rule accepts both, so it does not depend on which of
+// the two the cluster published at the time.
 //
 // The term with the host name label is in each form of the rule, and
 // podFailureDomain reads the failure domain of a pod from it. Keep the two in
@@ -747,7 +762,7 @@ func machineResourceList(resources infrav1.PodVMResources) corev1.ResourceList {
 // The pods of one cluster prefer different host nodes. The rule is a
 // preference: a strict rule would keep the extra pod of a rollout from
 // starting when every host node already has a pod.
-func podAffinity(ownerMachine *clusterv1.Machine, infraCluster *infrav1.PodVMCluster) *corev1.Affinity {
+func podAffinity(machine *infrav1.PodVMMachine, ownerMachine *clusterv1.Machine, infraCluster *infrav1.PodVMCluster) *corev1.Affinity {
 	affinity := &corev1.Affinity{
 		PodAntiAffinity: &corev1.PodAntiAffinity{
 			PreferredDuringSchedulingIgnoredDuringExecution: []corev1.WeightedPodAffinityTerm{{
@@ -762,7 +777,7 @@ func podAffinity(ownerMachine *clusterv1.Machine, infraCluster *infrav1.PodVMClu
 		},
 	}
 
-	failureDomain := ownerMachine.Spec.FailureDomain
+	failureDomain := machineFailureDomain(machine, ownerMachine)
 	if failureDomain == "" {
 		return affinity
 	}

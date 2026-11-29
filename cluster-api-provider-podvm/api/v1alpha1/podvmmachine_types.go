@@ -139,6 +139,22 @@ type PodVMMachineStatus struct {
 	// Conditions describes the current state.
 	// +optional
 	Conditions []metav1.Condition `json:"conditions,omitempty"`
+
+	// FailureDomain is the failure domain in which the machine was placed.
+	// It is the field of the Cluster API contract for an infrastructure
+	// machine: Cluster API copies it to status.failureDomain of the Machine
+	// when the machine is provisioned.
+	//
+	// The provider writes it one time, when the pod of the machine first has
+	// a node, from the node rule of that pod. It never changes it. Each later
+	// pod of the machine gets the node rule of this failure domain, also when
+	// the Machine names another one by then: the volumes of the machine can
+	// be on a host node of this failure domain. A machine whose pod had no
+	// node rule at that time has no value here.
+	// +optional
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=256
+	FailureDomain string `json:"failureDomain,omitempty"`
 }
 
 // +kubebuilder:metadata:labels=cluster.x-k8s.io/provider=infrastructure-podvm
