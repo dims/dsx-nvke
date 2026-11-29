@@ -108,6 +108,8 @@ checkout, and do not stub a dependency to make the build pass.
 | `cluster-api-provider-podvm/node-image/` | Node image that the pods of the pod VM provider run, and its guest kernel options | Yes |
 | `controller/internal/` | Controller server, controllers, Temporal workflows and activities, database layer | Yes |
 | `controller/api/openapi.yaml` | OpenAPI 3.0 spec — **the source of truth for the REST API** | Yes |
+| `controller/hack/podvm-kind/` | Kind host cluster for the pod VM provider: scripts, values and the README of the run | Yes |
+| `controller/deploy/podvm-e2e/` | Deploy path of the management plane for the kind host cluster | Yes |
 | `controller/profiles/` | Config profiles and the runbooks their hooks reference | Ask first — being moved out of this repo |
 | `build/` | Build scripts (`agent.sh`) | Yes |
 | `docs/` | Repository-level documentation | Yes |
