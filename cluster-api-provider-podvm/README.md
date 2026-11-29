@@ -266,6 +266,29 @@ A deleted pod gets 20 seconds to stop. A control plane node does not stop by
 itself in the default of 30 seconds, so a longer time only delays the new pod
 after a reboot request, and the end of a delete.
 
+### Isolation
+
+The container `node` is privileged, because a node runs systemd, the kubelet
+and a container runtime. With a Kata runtime the privilege stays in the guest.
+The pod has nothing of the host node:
+
+- No host network. The pod has a network namespace of its own.
+- No `hostPath` volume. The volumes of the pod are the two volume claims and
+  the copy of the bootstrap Secret.
+- No socket of the host node.
+- No service account token of the host cluster.
+
+One example is the node agent. It runs `swapoff -a` when it starts. In a pod
+that shares the kernel of the host node, that call reaches the host node. In
+a Kata pod it reaches only the guest.
+
+The host cluster must give one setting for this. The runtime handler of the
+RuntimeClass must have `privileged_without_host_devices = true` in the
+configuration of the container runtime. Without the setting a privileged
+container gets the devices of the host node. The installer of Kata Containers
+4.4.0 writes the setting for each of its handlers, for containerd and for
+CRI-O. A handler that an operator makes by hand needs the setting too.
+
 ### Placement
 
 `Machine.spec.failureDomain` becomes a required node rule of the pod: the node
@@ -612,6 +635,9 @@ does not have the change, the behavior is absent.
   [The block volumes](#the-block-volumes).
 - A pod namespace that allows privileged pods. The container `node` is
   privileged.
+- A runtime handler with `privileged_without_host_devices = true`, so that
+  the privileged container gets no device of the host node. See
+  [Isolation](#isolation).
 - For the control plane Service: a load balancer for Services of the type
   `LoadBalancer` that can give a fixed address.
 
@@ -642,12 +668,58 @@ On `net1` a pod has the prefix length of the node network,
 `addressRange.prefixLength`. So it reaches each address of the node network
 directly, and the sample gives it no route there to an address outside of it.
 
+#### Why a second interface
+
+The NVKE controller stores one address for a node, and it stores it one time.
+It uses that address for four things:
+
+- The call to the node agent.
+- The node address of the kubelet.
+- The advertise address of the API server.
+- The one address that it accepts in the serving certificate of the kubelet.
+
+So the address must stay the same for the life of the Machine, and it must be
+on an interface of the guest. The kubelet does not accept a node address that
+is on no interface of the node. The address of the first interface of a pod
+does not stay. A new pod for the same machine gets a new one.
+
+The address of a LoadBalancer Service for each pod stays, and it is not
+enough. A test with pods that were made by hand gave each node such an
+address as a second address in the guest. Two things failed in that test:
+
+- No pod traffic passed between two control plane nodes. A packet through a
+  Service arrives with another source address, so the tunnel port of the
+  receiver does not accept it. The guest kernel of that test also had no
+  Open vSwitch, which alone stops the tunnels.
+- etcd needed two more settings, a listen on all addresses and the flag
+  `peer-skip-client-san-verification`.
+
+With a fixed address on a second interface, and no address translation, the
+pod traffic passed between the control plane nodes, and etcd ran with the
+defaults of kubeadm.
+
 ### The block volumes
 
 Each machine has two volume claims, `<name>-var` and `<name>-etcd`, with the
 volume mode `Block` and the access mode `ReadWriteOnce`. The machine template
 names the storage class and the size of each. The node image makes the
 filesystems.
+
+The volumes are raw block volumes because of the root filesystem of a Kata
+container. It is a filesystem that the host node shares with the guest. The
+container runtime of the node keeps its images under `/var` on an overlay
+filesystem, and an overlay filesystem does not work on that shared
+filesystem. A raw block volume is a disk of the guest, with a filesystem of
+its own.
+
+etcd writes to such a volume with a small cost. The numbers are from tests on
+one machine, with Kata Containers 4.4.0, Cloud Hypervisor and pods that were
+made by hand, not by this provider:
+
+- Each sync of the guest reached the disk. The device got about as many
+  flushes from a Kata pod as from a pod of the runtime `runc`.
+- A sync in the Kata pod took 1.15 times the time of a sync in the `runc`
+  pod, as a mean on the same device.
 
 The storage class must give:
 
@@ -662,6 +734,12 @@ The storage class must give:
   with the machine and wipes nothing. What happens to the volume then is the
   reclaim policy of the class. A volume that is kept is `Released`, and no new
   claim binds to it before someone cleans it and makes it available again.
+- A disk of its own for each etcd volume, or a disk that is fast enough for
+  all of them. In the tests above, the etcd volumes of three control plane
+  nodes were on one disk. The 99th percentile of the sync time of etcd was
+  then 10.7 to 11.7 ms, and 7.8 ms with one control plane node. Three write
+  streams at one time had the same sync time in Kata pods and in `runc` pods,
+  which points to the disk and not to Kata.
 
 A volume that stays on one host node ties the machine to that node: a new pod
 for the same machine runs there again. When no host node of the failure domain
