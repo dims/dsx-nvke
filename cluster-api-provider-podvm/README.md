@@ -137,7 +137,7 @@ of the API servers: one Service of the type `LoadBalancer` in the pod namespace.
 The NVKE controller takes the endpoint from its own cluster request, so the
 address of the Service must be known before the request. Ask the load balancer
 for a fixed address in `annotations`, and give the same address to the NVKE
-controller as `controlPlaneEndpoint`.
+controller as `controlPlaneEndpoint.external.host`.
 
 The cluster is not provisioned before the Service has an address, because the
 first node of the cluster needs the endpoint. Until then the `Ready` condition
@@ -482,7 +482,10 @@ request:
 
 ```json
 {
-  "controlPlaneEndpoint": "<shared address>:6443",
+  "controlPlaneEndpoint": {
+    "type": "External",
+    "external": {"host": "<shared address>", "port": 6443}
+  },
   "controlPlaneConfig": {
     "desiredCount": 3,
     "infra": {
