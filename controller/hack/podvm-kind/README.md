@@ -352,6 +352,20 @@ nvkectl create cluster -f cli/examples/podvm-cluster.yaml
 `API_PORT` is the local port of the port forward. Take another free port when
 something on the machine already listens on 8080.
 
+`nvkectl` gets its own token. A direct call of the API needs a token in its
+`Authorization` header:
+
+```bash
+export API=http://localhost:${API_PORT}
+TOKEN=$(kubectl --context kind-podvm -n nke-clients create token nke-client --audience https://nke.tilt.local)
+curl -s -o /dev/null -w '%{http_code}\n' -H "Authorization: Bearer $TOKEN" "$API/api/clusters"
+```
+
+The call prints `200`. A token lasts one hour, so make a new one when a call
+answers `401`.
+[Authenticating to the NVKE API](../../docs/authenticating-to-the-api.md) says
+how the API checks a token.
+
 `kubectl --context kind-podvm -n podvm-clusters get pods` shows one pod for each
 control plane node. `nvkectl get clusters` shows the cluster as `Provisioned`
 when the first control plane node is up. The other nodes join after that.
