@@ -450,6 +450,30 @@ docker ps --format '{{.Names}}'
 
 [Clean up](README.md#clean-up) of the README removes the host cluster.
 
+## How long it takes
+
+The amd64 column is one run of this whole page, in its order, on one machine.
+The arm64 column is one run of scenarios 1, 3 and 10 on one machine. A time
+starts at the request and ends at the state that the pass rule names. Another
+machine gives other times.
+
+| Scenario | amd64 | arm64 |
+|---|---|---|
+| 1, to four nodes that are Ready | 318 s | 258 s |
+| 2, the whole block | 11 s | not run |
+| 3, from the delete to a node that is Ready | 60 s | 78 s |
+| 4, the fourth node, the new node after the delete, and the way back to three nodes | 146 s, 205 s and 77 s | not run |
+| 5, the tag with the load, and the rollout | 105 s and 662 s | not run |
+| 6, the change, and the rollout after it | 413 s and 606 s | not run |
+| 7, the two image builds, the load, and the upgrade | 67 s, 132 s and 795 s | not run |
+| 8, three workers that are Ready, a delete with a new worker, and a reboot | 63 s, 59 s and 10 s | not run |
+| 9, the rollout | 2622 s, with two waits of 16 minutes | not run |
+| 10, to a cluster that is gone, and to twelve free volumes of the class `podvm-block` | 52 s and 60 s | 61 s and 72 s |
+
+The set up before scenario 1, from the clone of the trees to the token, took
+24 minutes on amd64. The ten scenarios took 1 hour and 53 minutes there, with
+the two waits of scenario 9.
+
 ## What these scenarios do not show
 
 No public interface starts these yet, so no scenario has them:
