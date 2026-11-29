@@ -114,7 +114,12 @@ the build, then copy its result in a shell that has `KATA_GUEST_DIR`:
 
 ```bash
 cp ~/kata-kernel/out/opt/kata/share/kata-containers/vmlinux-6.18.62-211 "${KATA_GUEST_DIR}/vmlinux"
+grep -c -E '^CONFIG_(OPENVSWITCH|INET_DIAG_DESTROY)=y' ~/kata-kernel/out/opt/kata/share/kata-containers/config-6.18.62-211
 ```
+
+The last command prints `2`. If not, the two option files were not in
+`tools/packaging/kernel/configs/fragments/common/` at the `setup` step of the
+kernel build. Copy them and build again.
 
 `kata-containers.img` is a guest image whose Kata agent has the two changes.
 Build it in a Kata Containers 4.4.0 tree that has them, with the make target of
@@ -128,6 +133,10 @@ mkdir -p /tmp/kata-out
 tar --zstd -xf "${KATA_SRC}/tools/packaging/kata-deploy/local-build/build/kata-static-rootfs-image.tar.zst" -C /tmp/kata-out
 cp -L /tmp/kata-out/opt/kata/share/kata-containers/kata-containers.img "${KATA_GUEST_DIR}/kata-containers.img"
 ```
+
+`ls -lh "${KATA_GUEST_DIR}/kata-containers.img"` shows a file of about 100 MB.
+The build downloads a Rust toolchain and packages. A failed download is the
+usual cause of a fault.
 
 On arm64 the host cluster needs one more build. Kata Containers 4.4.0 has
 Cloud Hypervisor and a Rust runtime that drives it on arm64 too: its
@@ -143,7 +152,8 @@ file more. It compiles nothing. From the repository root:
 KATA_SRC="${KATA_SRC}" controller/hack/podvm-kind/kata-deploy-image.sh
 ```
 
-`up.sh` loads that image into the kind nodes, and
+On arm64 `docker image inspect podvm-kata-deploy:4.4.0 --format '{{.Architecture}}'`
+then prints `arm64`. `up.sh` loads that image into the kind nodes, and
 `kata-deploy-values-arm64.yaml` gives the chart its name and lets the shim
 count for arm64. On amd64 the script does nothing, and the chart takes the
 image of Kata. The script, the image and the lines of that values file that
@@ -190,11 +200,34 @@ deploy path names it, as the `capnico-e2e` path does, and an init container of
 the NVKE controller copies the profiles out of it. The last two lines build
 `nvkectl` and put it on the search path.
 
+`docker image inspect podvm-node:local nvke-controller:local cluster-api-provider-podvm:latest docker.local/cwe-profiles:tilt --format '{{.RepoTags}}'`
+prints four lines, and `nvkectl version` prints a version.
+
 ## 3. Bring the host cluster up
 
 ```bash
 controller/hack/podvm-kind/up.sh
 ```
+
+The script runs eight steps, which its header lists. It stops at the first
+fault and names the step. Each step can run again alone, for example
+`up.sh kata`. Then look at what the script made:
+
+```bash
+kubectl --context kind-podvm get nodes
+kubectl --context kind-podvm get runtimeclass kata-podvm
+kubectl --context kind-podvm -n podvm-clusters get network-attachment-definitions
+kubectl --context kind-podvm -n metallb-system get pods
+kubectl --context kind-podvm get pv
+```
+
+The commands show four nodes that are Ready, the runtime class, the attachment
+`nodenet`, MetalLB pods that run, and twelve volumes with the status
+`Available` and the class `podvm-block`, six of 20Gi and six of 8Gi. With
+fewer than twelve volumes, read the logs of the pods in the namespace
+`local-static-provisioner`. On arm64 the message
+`no image podvm-kata-deploy:4.4.0` at the step `kata` means that
+`kata-deploy-image.sh` did not run.
 
 Then load the four images into the kind nodes:
 
@@ -209,6 +242,9 @@ done
 
 `kind load docker-image` can fail with the containerd image store of Docker,
 when the store has one platform of an image. The loop works with both stores.
+
+`docker exec podvm-worker crictl images | grep -c -E 'podvm-node|nvke-controller|cluster-api-provider-podvm|cwe-profiles'`
+prints `4`.
 
 ## 4. Install Cluster API and the provider
 
@@ -246,6 +282,11 @@ controller/hack/podvm-kind/up.sh sim
 `install-capnico.sh` and the script of the next step use the current context of
 `kubectl`, which the first line sets.
 
+`kubectl --context kind-podvm -n capnico-system get pods` shows a manager that
+runs. `up.sh sim` waits for the answer of the simulator and ends with no
+error. The log of the simulator is
+`~/.local/state/podvm-kind/nico-sim/nico-sim.log`.
+
 A worker is a privileged container on the kernel of the machine, on the node
 network alone. The pod network of the tenant cluster needs the kernel module
 `openvswitch` there, and `up.sh sim` loads it.
@@ -264,6 +305,23 @@ controller/hack/ci/deploy-stack.sh nvke-controller:local
 The path sets the controller for the provider: it accepts the `infra` object,
 has the RBAC for the three kinds of the provider, gives a node its identity from
 a join token, and asks the provider for a new pod when a node must reboot.
+
+```bash
+helm --kube-context kind-podvm list --all-namespaces
+kubectl --context kind-podvm -n nvke-controller get pods
+kubectl --context kind-podvm get clusterrole nvke-controller-podvm
+```
+
+The list has the five releases of this step with the status `deployed`:
+`postgresql`, `spire-crds`, `temporal`, `spire` and `nvke-controller`. It also
+has the four releases of the steps before. The other two commands show a
+controller pod that runs, and the ClusterRole. If a release is not there,
+`deploy-stack.sh` printed the item that failed, and
+`kubectl --context kind-podvm get pods --all-namespaces | grep -v -E 'Running|Completed'`
+shows what does not start.
+
+After this step `kubectl --context kind-podvm get pv` shows one more volume,
+of the class `standard`. It is the volume of the SPIRE server.
 
 ## 7. Create a cluster
 
