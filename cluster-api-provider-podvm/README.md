@@ -864,10 +864,21 @@ does not have the change, the behavior is absent.
   cluster uses: Open vSwitch and Geneve for the pod network, and socket
   diagnostics with the destroy operation, which the node agent uses to close
   the connections of a node.
-- A Kata agent that can run a program in a container in which systemd runs.
-  The readiness probe of a control plane pod is such a call. With Kata
-  Containers 4.4.0 the call fails without a change of the agent, and then no
-  control plane pod gets ready.
+- A Kata agent with two changes for a container in which systemd runs. No
+  release of Kata Containers has them, and Kata Containers 4.4.0 needs both.
+  - The exec change. The agent can then run a program in the container. The
+    readiness probe of a control plane pod is such a call. Without the change
+    no control plane pod gets ready.
+  - The kill change. The agent can then kill the container. Without the
+    change the delete of a pod ends only when the runtime gives up.
+- On arm64 with Cloud Hypervisor, a guest of the runtime class that boots
+  with ACPI, and a node image that waits for a right clock. With a device
+  tree, the default there, the guest gets no event for a block volume, and a
+  pod with one does not start. A guest with ACPI has no RTC, so its clock is
+  wrong in the first seconds after its boot. The README of the node image
+  describes the two changes of the agent, the kernel parameters for ACPI and
+  the wait for the clock. Its path is
+  `cluster-api-provider-podvm/node-image/README.md`.
 - Multus, and a NetworkAttachmentDefinition that takes the address and the
   hardware address from the pod annotation. See
   [The node network](#the-node-network).
@@ -1042,7 +1053,7 @@ cluster.
 | Symptom | Cause | What to do |
 |---|---|---|
 | No control plane pod gets ready, and `kubectl exec` into a pod fails | The Kata agent of the guest image cannot run a program in a container in which systemd runs. The readiness probe is such a call | Use a guest image with a Kata agent that has the change for it, see [What the host cluster needs](#what-the-host-cluster-needs) |
-| The delete of a pod takes much longer than the grace period of 20 seconds | The Kata agent of the guest image cannot kill a container in which systemd runs. The pod ends when the runtime gives up | Use a guest image with a Kata agent that has the change for it |
+| The delete of a pod takes much longer than the grace period of 20 seconds | The Kata agent of the guest image cannot kill a container in which systemd runs. The pod ends when the runtime gives up | Use a guest image with a Kata agent that has the change for it, see [What the host cluster needs](#what-the-host-cluster-needs) |
 | The hypervisor of a pod is killed at a write burst in the guest | The hypervisor runs in the cgroup of the pod. Without direct I/O it writes a block volume through the page cache of the host node, and those pages count in that cgroup | Set `block_device_cache_direct = true` in the Kata configuration of the handler |
 | The hypervisor of a pod is killed when the guest uses all of its memory | The memory overhead of the RuntimeClass is too small for the hypervisor | Give the RuntimeClass more memory overhead |
 | The kubelet of a node does not start | The NVKE controller reserves more memory for the system and for Kubernetes than the guest has | Set `systemReservedMemory` in the request, see [Use with the NVKE controller](#use-with-the-nvke-controller) |
