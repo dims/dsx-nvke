@@ -375,13 +375,13 @@ a report never names a failure domain in which the scheduler did not try the
 pod. The Machine can name another failure domain at that time: for a moment
 after a caller moved the Machine, and for a pod that stays, see
 [Placement](#placement). The caller then finds no report about the failure
-domain that the Machine names, and it does not move the node again.
+domain that the Machine names, and it does not move the Machine again.
 
 The provider does not look at the cause. Each pod that the scheduler cannot
 place gets `FailureDomainUnavailable` when the pod has the node rule of a
 failure domain, also when no host node at all can take the pod. A caller that
-moves the node then tries each other failure domain for nothing. This is from
-the code, not tested.
+answers the reason with another failure domain then tries each one for
+nothing. This is from the code, not tested.
 
 The provider does not pick another failure domain. While the Machine names the
 failure domain of the pod, the provider leaves the pod to the scheduler. When
@@ -395,20 +395,53 @@ of `PodScheduled`, for example `SchedulerError`, is not reported this way.
 `FailureDomainUnavailable` is a contract with the NVKE controller. Cluster API
 copies the `Ready` condition of the `PodVMMachine` into the
 `InfrastructureReady` condition of the Machine, with the same status, reason
-and message. The NVKE controller reads the reason there, and it can place a
-control plane node that waits with it in another failure domain. The provider
-sets this reason for no other state. That needs an NVKE controller that reads
-the reason, see [What the NVKE controller needs](#what-the-nvke-controller-needs).
+and message. The NVKE controller reads the reason there. The provider sets
+this reason for no other state.
 
-The provider also works with a caller that moves a Machine to another failure
-domain in place and deletes nothing. The same machine then keeps its address
-and its claims, and only the pod is made again, see [Placement](#placement).
-Right after such a move the condition can still hold the report about the
-failure domain that the node just left. The start of the message is there for
-this case.
+What follows the report is the rule of the NVKE controller, and each time in
+it is a time of the NVKE controller. The provider reports, and it has no
+timer for this state. An NVKE controller with the move of a pending control
+plane node has this rule. When the node keeps the report for a grace period,
+10 minutes by default, and the cluster has another control plane failure
+domain, the NVKE controller changes `spec.failureDomain` of the Machine to
+that failure domain. It deletes nothing. It marks the failure domain that the
+node left, for 3 hours, and in that time a new node of the cluster starts in
+a failure domain with no mark. A node that still waits after a move is moved
+again after the next grace period. A move takes a failure domain with a mark,
+or one that the node left before, when no other is left. With one failure
+domain the node stays where it is. The grace period is the chart value
+`controlPlaneFailureDomainFallback.gracePeriod` of the NVKE controller. In a
+tree with the move, the section "When a failure domain has no room" of
+[Infrastructure Providers](../docs/operate/infrastructure-providers.md) has
+the rule. It needs an NVKE controller with the move, see
+[What the NVKE controller needs](#what-the-nvke-controller-needs).
 
-The node can then land on a host node that already has a control plane node of
-the cluster, because the spread rule of the pods is a preference.
+The provider follows the move, by the first row of the table in
+[Placement](#placement). The machine keeps its address and its claims, and
+only the pod is made again. Right after a move the condition can still hold
+the report about the failure domain that the node just left. The start of the
+message is there for this case: the NVKE controller counts a report only when
+it names the failure domain of the Machine.
+
+The move ran in four cluster tests, on amd64 and on arm64, each a rollout on
+a host cluster with three failure domains, one of them full. One to three new
+nodes of a rollout waited, and the NVKE controller moved each of them one
+time, about 10 minutes after the report. How many wait depends on where the
+control plane nodes run at the start. In one run the provider deleted the
+waiting pod and made it again in the same second, and the new pod was ready,
+with its node agent, 22 s to 44 s later. Each node joined, and each rollout
+ended. In a run with three waits the third move went to a failure domain with
+a mark, because no other was left. These are from the code and from unit
+tests of the NVKE controller, and no run shows them: a second and a third
+move of one node, and the moves of a node when no failure domain has room.
+
+After a move the node can run on a host node that already has a control plane
+node of the cluster, because the spread rule of the pods is a preference.
+
+A mark changes the rollouts that follow. For 3 hours a rollout and a replace
+start their new nodes in the other failure domains, and a new node waits for
+one grace period when none of them has room. So in a test, fill a failure
+domain after each other rollout of the test and not before one.
 
 ### A lost pod and a reboot
 
@@ -579,6 +612,15 @@ Each limit is read from the code and is not tested.
   copy of the bootstrap Secret. The name of the Machine is also the hostname
   of the node. The API server of the host cluster rejects a longer name, and
   the machine shows `CreateRejected`.
+- **A node with no room in any failure domain moves with no end.** An NVKE
+  controller with the move changes the failure domain of the Machine after
+  each grace period, and the provider makes the pod again each time. Only
+  room in a failure domain ends it.
+- **The join token of a node that moves for long can end.** A move keeps the
+  Machine, so the node keeps its SPIRE join token. The NVKE controller makes
+  that token for 1 hour by default, the chart value
+  `spiffe.spire.joinTokenTTL`. A node that waits and moves for longer can
+  start with a token that is no longer valid.
 
 ## What is not covered
 
