@@ -21,8 +21,13 @@ build_context="$(mktemp -d)"
 trap 'rm -rf "${build_context}"' EXIT
 cp -R "${script_dir}/." "${build_context}/"
 
-# The bootstrap program is a static binary for the architecture of the base image.
-(cd "${script_dir}/bootstrap" &&
-  CGO_ENABLED=0 GOOS=linux GOARCH="${arch}" go build -trimpath -ldflags '-s -w' -o "${build_context}/podvm-bootstrap" .)
+# The two programs are static binaries for the architecture of the base image.
+# bootstrap/ gives podvm-bootstrap, and clock/ gives wait-for-clock.
+build_program() {
+  (cd "${script_dir}/$1" &&
+    CGO_ENABLED=0 GOOS=linux GOARCH="${arch}" go build -trimpath -ldflags '-s -w' -o "${build_context}/$2" .)
+}
+build_program bootstrap podvm-bootstrap
+build_program clock wait-for-clock
 
 docker build --network none --build-arg "BASE_IMAGE=${BASE_IMAGE}" -t "${IMAGE}" "${build_context}"
