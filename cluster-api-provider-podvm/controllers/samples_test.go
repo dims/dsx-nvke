@@ -6,7 +6,6 @@ package controllers
 import (
 	"bytes"
 	"encoding/json"
-	"net"
 	"os"
 	"path/filepath"
 	"testing"
@@ -86,8 +85,14 @@ func decodeStrict(object []byte, into any) error {
 // provider.
 type sampleClusterRequest struct {
 	Name                 string `json:"name"`
-	ControlPlaneEndpoint string `json:"controlPlaneEndpoint"`
-	ControlPlaneConfig   struct {
+	ControlPlaneEndpoint struct {
+		Type     string `json:"type"`
+		External struct {
+			Host string `json:"host"`
+			Port int    `json:"port"`
+		} `json:"external"`
+	} `json:"controlPlaneEndpoint"`
+	ControlPlaneConfig struct {
 		Infra struct {
 			MachineTemplate json.RawMessage `json:"machineTemplate"`
 		} `json:"infra"`
@@ -217,14 +222,14 @@ func TestSamplesFitTogether(t *testing.T) {
 	require.Equal(t, infraCluster.Name, request.Name)
 	require.Empty(t, validation.IsDNS1035Label(request.Name+controlPlaneServiceSuffix))
 
-	// The endpoint of the request is the address that the Service asks the
-	// load balancer for, with the port of the Service.
+	// The endpoint of the request is an external endpoint: the address that
+	// the Service asks the load balancer for, with the port of the Service.
 	require.NotNil(t, infraCluster.Spec.ControlPlaneService)
-	host, port, err := net.SplitHostPort(request.ControlPlaneEndpoint)
-	require.NoError(t, err)
+	endpoint := request.ControlPlaneEndpoint
+	require.Equal(t, "External", endpoint.Type)
 	require.Contains(t, infraCluster.Spec.ControlPlaneService.Annotations, "metallb.io/loadBalancerIPs")
-	require.Equal(t, infraCluster.Spec.ControlPlaneService.Annotations["metallb.io/loadBalancerIPs"], host)
-	require.Equal(t, "6443", port)
+	require.Equal(t, infraCluster.Spec.ControlPlaneService.Annotations["metallb.io/loadBalancerIPs"], endpoint.External.Host)
+	require.Equal(t, apiServerPort, endpoint.External.Port)
 
 	// The storage class is the one that both volumes of the template name, and
 	// it binds a volume when the pod has a host node.
