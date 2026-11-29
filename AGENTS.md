@@ -42,6 +42,9 @@ clusters on demand. The main components are:
   through SPIFFE/SPIRE mTLS.
 - **`cluster-api-provider-provisioned/`** — the Cluster API infrastructure
   provider for hosts that NVKE provisions before CAPI bootstraps them.
+- **`cluster-api-provider-podvm/`** — the Cluster API infrastructure provider
+  that runs each machine as a Kata pod of the host cluster. It is not part of
+  a release.
 
 ## Naming the NVKE controller
 
