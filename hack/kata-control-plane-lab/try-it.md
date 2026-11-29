@@ -5,7 +5,7 @@ State of 2026-11-28. The guide uses two public branches:
 - `integration/control-plane-kata-pods` of `https://github.com/dims/dsx-nvke`, at [`dbae7858`](https://github.com/dims/dsx-nvke/commit/dbae78589df83f4e90b7305f7f8ab070fa73f84c)
 - `integration/control-plane-kata-pods` of `https://github.com/dims/kata-containers`, at [`96a8d905b`](https://github.com/dims/kata-containers/commit/96a8d905be9767552e1b1abe47eaa1c029588e31)
 
-**Each step and each scenario of this path passed on 2026-11-28, on an amd64 machine and on an arm64 machine, but not in one pass.** On amd64 four steps needed a fix of the branch first (7, 11, 12 and the port of 13). A second pass at the end ran steps 7 to 13 in one go from the public tip, and each passed. Each of the ten scenarios passed. Scenario 6 passed at its second try, on a cluster that was made again: "Known obstacles" has why. The tips moved during those runs, as the fixes came in. A third run then passed the whole path in one pass on the arm64 machine, from the state of the two branches that this guide names: each step, each scenario and the clean up at the first try, in 2 hours and 12 minutes. A mark on each step and each scenario says how it ran. Expect to find faults, and tell us where.
+**Each step and each scenario of this path passed on 2026-11-28, on an amd64 machine and on an arm64 machine, but not in one pass.** On amd64 four steps needed a fix of the branch first (7, 11, 12 and the port of 13). A second pass at the end ran steps 7 to 13 in one go from the public tip, and each passed. Each of the ten scenarios passed. Scenario 6 passed at its second try, on a cluster that was made again: "Known obstacles" has why. The tips moved during those runs, as the fixes came in. A third run then passed the whole path in one pass on the arm64 machine, with QEMU as the hypervisor there: each step, each scenario and the clean up at the first try, in 2 hours and 12 minutes. Since then arm64 moved to Cloud Hypervisor, which amd64 has from the start. That form did not run as a whole on arm64 yet. A mark on each step and each scenario says how it ran. Expect to find faults, and tell us where.
 
 ## What the feature is
 
@@ -17,7 +17,7 @@ State of 2026-11-28. The guide uses two public branches:
 
 ## What you need
 
-- One Linux machine on amd64 or arm64 with `/dev/kvm`. In a virtual machine, nested virtualization must be on. Each step and each scenario passed on amd64 and on arm64, and "On arm64" has what differs there.
+- One Linux machine on amd64 or arm64 with `/dev/kvm`. In a virtual machine, nested virtualization must be on. Each step and each scenario passed on amd64. On arm64 they passed with QEMU, and arm64 is on Cloud Hypervisor now: "On arm64" has what differs there and what ran.
 - 16 CPUs, 48 GB of memory and 130 GB of free disk. The first run, on a machine with 64 CPUs, measured both. Memory: 18 GB for Part 1 with a cluster of three control plane nodes and one worker, and 25 GB at the highest point, a rollout with three workers. Disk: about 85 GB for Part 1 and the first cluster, and about 110 GB at the fullest, with the second image pair of scenario 8 and the workers of scenario 9. A smaller machine never ran.
 - `sudo` rights, for `modprobe`, `sysctl` and `losetup`.
 - Docker 28 or newer with `buildx`. A container must reach the internet. The user of the run must be able to call `docker` with no `sudo`.
@@ -27,21 +27,23 @@ State of 2026-11-28. The guide uses two public branches:
 
 ## On arm64
 
-State of 2026-11-28. Two runs are through on one arm64 machine with `/dev/kvm`. In the first run each step and each scenario passed, but not in one pass: the scenarios ran over two clusters. The second run did the whole guide in one pass. The last three lines of this section have the numbers.
+State of 2026-11-28. arm64 runs on Cloud Hypervisor now, as amd64 does. Before that it ran on QEMU, and two runs are through in that form on one arm64 machine with `/dev/kvm`: a first run over two clusters, and a second run of the whole guide in one pass. The last three lines of this section have their numbers. The form of today did not run as a whole yet.
 
-- The commands are the same on both architectures. The README and the scripts take the architecture from the machine.
-- The hypervisor differs. Kata Containers 4.4.0 has Cloud Hypervisor with its Rust runtime for amd64 only. On arm64 `up.sh` puts the runtime class `kata-podvm` on QEMU with the same Rust runtime. The guest kernel, the guest image and the name of the runtime class are the same.
-- On arm64 `up.sh` also gives each kind node a larger `/dev/shm`. QEMU keeps the memory of a guest there, and a container has 64 MB of it.
+- The commands are the same on both architectures, but for one more build on arm64 in step 4. The README and the scripts take the architecture from the machine.
+- The hypervisor is the same: Cloud Hypervisor with the Rust runtime of Kata. Kata Containers 4.4.0 has both for arm64, in its kata-deploy image. What it lacks there is one configuration file, and its chart lists the runtime for amd64 only. So on arm64 step 4 builds a kata-deploy image with that file, `podvm-kata-deploy:4.4.0`, and `up.sh` loads it into the kind nodes. The build takes some seconds and compiles nothing. It can go when a Kata release has the file for arm64.
+- The guest image does more on arm64. Kata gives a block volume to a guest as a disk that comes after the boot. A Cloud Hypervisor guest on arm64 gets no event for such a disk, and the Kata agent of Kata 4.4.0 looks for it in the place that QEMU has. The Kata tree of this guide has a change of the agent for that. Without it a control plane pod does not start on arm64, because it has two block volumes.
+- The guest kernel, the name of the runtime class and each other step are the same as on amd64. A kind node needs no larger `/dev/shm` any more: Cloud Hypervisor does not keep the memory of a guest there.
+- What ran on Cloud Hypervisor on arm64 so far, on 2026-11-28: an experiment with steps 7 to 13 and scenarios 1, 3, 4, 5 and 10, each with a pass and with no failed call of the loop on the API. It used an image and a copy of the scripts that were made by hand, not the files of the tree. Against QEMU on the same machine a small Kata pod was ready in 2.7 s in place of 4.5 s, and the times of the scenarios were the same within what one run shows.
 - Each mark, each time and each number of this guide is from amd64.
-- Steps that passed on arm64: 1 to 13, each as it is written here, on 2026-11-28. The guest kernel of step 3 has the same file name there. Step 4 took 11 minutes, and the base image of step 5 has 1.1 GB. The pod of step 8 runs on QEMU and prints the same kernel version.
-- Scenarios that passed on arm64: 1 to 10, on 2026-11-28. The status was `Provisioned` after 2 minutes and 26 seconds, and each of the four nodes was Ready after 3 minutes and 47 seconds. In scenario 3 the node was Ready again after 55 seconds. The rollout of scenario 5 took 8 minutes and 46 seconds, with no failed call. In scenario 6 the change took 6 minutes and 54 seconds and the rollout after it 7 minutes and 43 seconds, with no failed call. Scenario 8 ran two times. The first time it ran one state before the one that this guide names, without the fix of the gate around the last upgrade step: the upgrade took 8 minutes and 36 seconds, and 1 of 481 calls failed in that step. The second time it ran with the fix, on a cluster that was made again: the upgrade took 13 minutes and 13 seconds, and each of the 732 calls had an answer. The fix adds 45 seconds to the step, and the other minutes are waits of new nodes for their pod network. In scenario 9 the two new workers took 73 seconds, a delete with a new worker 67 seconds and a reboot 16 seconds. Scenario 7 took 40 minutes and 31 seconds, with two waits of 16 minutes, and each of the 2200 calls had an answer. The delete of scenario 10 took 61 seconds, and 58 seconds right after scenario 7. The clean up left no cluster, no container, no network and no loop device of the run.
-- One pass on arm64, on 2026-11-28, from the state of the two branches that this guide names: steps 1 to 13, the ten scenarios in the order of this guide and the clean up, each at its first try and with no step by hand, on a machine with the tools and nothing else of an earlier run. It took 2 hours and 12 minutes from the first clone to the end of the clean up, and 39 minutes to the end of Part 1. No call of the loop on the API failed in any scenario. The upgrade of scenario 8 took 11 minutes, and scenario 7 took 24 minutes and 17 seconds with one wait of 16 minutes. The pass used up to 24 GB of memory and 116 GB of disk above the start.
+- Steps that passed on arm64 with QEMU: 1 to 13, each as this guide had it then, on 2026-11-28. The guest kernel of step 3 has the same file name there. Step 4 took 11 minutes, and the base image of step 5 has 1.1 GB. The pod of step 8 ran on QEMU and printed the same kernel version.
+- Scenarios that passed on arm64 with QEMU: 1 to 10, on 2026-11-28. The status was `Provisioned` after 2 minutes and 26 seconds, and each of the four nodes was Ready after 3 minutes and 47 seconds. In scenario 3 the node was Ready again after 55 seconds. The rollout of scenario 5 took 8 minutes and 46 seconds, with no failed call. In scenario 6 the change took 6 minutes and 54 seconds and the rollout after it 7 minutes and 43 seconds, with no failed call. Scenario 8 ran two times. The first time it ran one state before the one that this guide names, without the fix of the gate around the last upgrade step: the upgrade took 8 minutes and 36 seconds, and 1 of 481 calls failed in that step. The second time it ran with the fix, on a cluster that was made again: the upgrade took 13 minutes and 13 seconds, and each of the 732 calls had an answer. The fix adds 45 seconds to the step, and the other minutes are waits of new nodes for their pod network. In scenario 9 the two new workers took 73 seconds, a delete with a new worker 67 seconds and a reboot 16 seconds. Scenario 7 took 40 minutes and 31 seconds, with two waits of 16 minutes, and each of the 2200 calls had an answer. The delete of scenario 10 took 61 seconds, and 58 seconds right after scenario 7. The clean up left no cluster, no container, no network and no loop device of the run.
+- One pass on arm64 with QEMU, on 2026-11-28, from the state of the two branches of that day: steps 1 to 13, the ten scenarios in the order of this guide and the clean up, each at its first try and with no step by hand, on a machine with the tools and nothing else of an earlier run. It took 2 hours and 12 minutes from the first clone to the end of the clean up, and 39 minutes to the end of Part 1. No call of the loop on the API failed in any scenario. The upgrade of scenario 8 took 11 minutes, and scenario 7 took 24 minutes and 17 seconds with one wait of 16 minutes. The pass used up to 24 GB of memory and 116 GB of disk above the start.
 
 ## The marks
 
 - **Ran in the first run of 2026-11-28.** The step or the scenario passed as this guide has it, in the first run of the guide on the amd64 machine. The mark has its times, and what a first try showed where a second try was necessary.
 
-Each step and each scenario has this mark now. Each of them passed on the arm64 machine too, on the same day: "On arm64" has that run. A mark says nothing about this path as a whole. The whole path passed in one pass on the arm64 machine, and "On arm64" has that pass.
+Each step and each scenario has this mark now. Each of them passed on the arm64 machine too, on the same day, with QEMU there: "On arm64" has that run. A mark says nothing about this path as a whole. The whole path passed in one pass on the arm64 machine with QEMU, and "On arm64" has that pass. No mark of this guide is from arm64 on Cloud Hypervisor.
 
 ## Part 1, set up
 
@@ -104,7 +106,15 @@ grep -c -E '^CONFIG_(OPENVSWITCH|INET_DIAG_DESTROY)=y' ~/kata-kernel/out/opt/kat
 
 Run the commands for `kata-containers.img` of the README, section "1. Build the guest kernel and the guest image". `KATA_SRC` is the Kata tree of step 2, which has the two agent changes.
 
-- **See.** `ls -lh $KATA_GUEST_DIR/kata-containers.img` shows a file of about 100 MB.
+On arm64 run one more command of that section, from `$NVKE`:
+
+```bash
+KATA_SRC="${KATA_SRC}" controller/hack/podvm-kind/kata-deploy-image.sh
+```
+
+It builds `podvm-kata-deploy:4.4.0`: the kata-deploy image of Kata Containers 4.4.0 with the one configuration file that Cloud Hypervisor needs on arm64. Step 7 loads it. On arm64 the Kata tree also has a third agent change, which a block volume needs there. "On arm64" has why. On amd64 the command does nothing.
+
+- **See.** `ls -lh $KATA_GUEST_DIR/kata-containers.img` shows a file of about 100 MB. On arm64 `docker image inspect podvm-kata-deploy:4.4.0 --format '{{.Architecture}}'` prints `arm64`.
 - **If not.** The build runs in containers and downloads a Rust toolchain and packages. A failed download is the usual cause.
 
 ### 5. Build the base node image
@@ -141,7 +151,7 @@ The script runs eight steps. Each can run again alone, for example `up.sh kata`.
 | `cluster` | The kind cluster `podvm` with one control plane node and three workers | Ran in the first run |
 | `nodes` | In each kind node: D-Bus, loop device nodes, the bridge `br-nodenet`, two CNI plugins | Ran in the first run |
 | `multus` | Multus, the namespace `podvm-clusters` and its network attachment | Ran in the first run |
-| `kata` | Kata Containers 4.4.0 with the runtime class `kata-podvm` | Ran in the first run, at the second try |
+| `kata` | Kata Containers 4.4.0 with the runtime class `kata-podvm`. On arm64 from the image of step 4, which the step loads into the kind nodes first | Ran in the first run, at the second try |
 | `metallb` | MetalLB with a pool on the node network | Ran in the first run. It answers on the node network: scenario 1 |
 | `storage` | Loop devices and the local static provisioner in block mode | Ran in the first run |
 
@@ -154,7 +164,7 @@ kh get pv
 ```
 
 - **See.** Four nodes that are Ready. The runtime class. The attachment `nodenet`. MetalLB pods that run. Twelve volumes with the status `Available` and the class `podvm-block`, six of 20Gi and six of 8Gi.
-- **If not.** The script stops at the first fault and names the step. Correct the cause and run that step again. With fewer than twelve volumes, read the logs of the pods in the namespace `local-static-provisioner`.
+- **If not.** The script stops at the first fault and names the step. Correct the cause and run that step again. With fewer than twelve volumes, read the logs of the pods in the namespace `local-static-provisioner`. On arm64 the message `no image podvm-kata-deploy:4.4.0` at the step `kata` means that the last command of step 4 did not run.
 
 ### 8. Check Kata
 
