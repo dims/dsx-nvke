@@ -35,19 +35,24 @@
 #                             (default: controller/.local/podvm-e2e-work/<run>)
 #   PODVM_E2E_KATA_GUEST_DIR  a directory with vmlinux and kata-containers.img. When it is set,
 #                             the two guest builds do not run
-#   PODVM_E2E_SCENARIOS       the scenarios to run, out of "1 2 3 8 10" (default: all five),
-#                             or "none" for a run of the specs alone
+#   PODVM_E2E_LEG             the part of the lane that this run is: scenarios, pools or upgrade
+#                             (default: scenarios). A leg sets the five settings below that
+#                             name "the leg" as their default. The list of the legs, with
+#                             what each one runs, is below the settings
+#   PODVM_E2E_SCENARIOS       the scenarios to run, out of "1 2 3 8 10", or "none" for a run
+#                             of the specs alone (default: those of the leg)
 #   PODVM_E2E_RUN_LIMIT       minutes after which the run stops itself (default: 75)
 #   PODVM_E2E_SUITE           "false" leaves out the specs of controller/test/e2e (default: true)
-#   NKE_E2E_LABEL_FILTER      the Ginkgo label filter of those specs (default: podvm-happy-path || health)
-#   NKE_E2E_GINKGO_TIMEOUT    their -ginkgo.timeout, whole minutes with the letter m (default: 30m)
-#   NKE_E2E_FAIL_FAST         "true" ends the specs at the first one that fails (default: false).
-#                             For a filter that selects more than one cluster
+#   NKE_E2E_LABEL_FILTER      the Ginkgo label filter of those specs (default: that of the leg)
+#   NKE_E2E_GINKGO_TIMEOUT    their -ginkgo.timeout, whole minutes with the letter m
+#                             (default: that of the leg)
+#   NKE_E2E_FAIL_FAST         "true" ends the specs at the first one that fails. For a filter
+#                             that selects more than one cluster (default: that of the leg)
 #   NKE_E2E_REQUIRE_AUTHN     "false" lets an authentication spec skip where it finds no
 #                             authentication on the NVKE controller (default: true, it fails)
 #   PODVM_E2E_UPGRADE_VERSION a Kubernetes version, as 1.37.0. The run then also builds the node
 #                             image of that version and loads it into the kind nodes, for a
-#                             spec that upgrades a cluster to it (default: none)
+#                             spec that upgrades a cluster to it (default: that of the leg)
 #   CAPNICO_SOURCE_DIR        a writable copy of the CAPNICo module (default: a copy of the Go module)
 #   GITHUB_TOKEN              for clusterctl, which reads provider manifests through the GitHub API.
 #                             No other program of the run gets it
@@ -89,19 +94,72 @@ WORK_DIR="${PODVM_E2E_WORK_DIR:-${CONTROLLER_ROOT}/.local/podvm-e2e-work/${RUN_I
 # Kubeconfigs and the token cache of nvkectl. The tear down removes it.
 PRIVATE_DIR="${WORK_DIR}/private"
 KEEP="${NKE_E2E_KEEP:-}"
-SCENARIOS="${PODVM_E2E_SCENARIOS:-1 2 3 8 10}"
+
+# The legs of the lane. A leg is one run of this script, with a host cluster
+# of its own: the workflow of the lane gives each leg a runner, so that no
+# run takes much more than an hour. A leg names five things: the scenarios,
+# the label filter of the specs, whether the specs end at the first failure,
+# their Ginkgo timeout, and the Kubernetes version of a second node image. A
+# setting of the caller comes before the setting of the leg. Each leg runs the
+# three health specs, which look at the management plane of its own host
+# cluster.
+LEG="${PODVM_E2E_LEG:-scenarios}"
+LEG_SCENARIOS=none
+LEG_LABEL_FILTER=""
+LEG_FAIL_FAST=false
+LEG_GINKGO_TIMEOUT=30m
+LEG_UPGRADE_VERSION=""
+case "${LEG}" in
+  # The five scenarios of controller/hack/podvm-kind, and then the "podvm"
+  # entry of controller/test/e2e: one cluster with the checks of the
+  # "nico-vms" happy path.
+  scenarios)
+    LEG_SCENARIOS="1 2 3 8 10"
+    LEG_LABEL_FILTER="podvm-happy-path || health"
+    ;;
+  # Specs that need no scenario. The "podvm node pools" entry is one cluster
+  # with the node pool operations of the "nico-containers" happy path. The
+  # "podvm multi pod CIDRs" entry is one cluster with two pod ranges, whose
+  # control plane grows to four nodes and sheds one. The authentication specs
+  # make no cluster: they call the NVKE controller of the host cluster. No
+  # authn-spire, as in NICo E2E: the deploy path of this lane leaves out the
+  # client of that spec, see controller/deploy/podvm-e2e/nvke-deploy.yaml.
+  #
+  # The specs end at the first failure, for the two clusters. They run one
+  # after the other with the same address of the control plane Service, and
+  # the specs keep a cluster after a failure, so the second would only wait
+  # for the address until its limit.
+  pools)
+    LEG_LABEL_FILTER="podvm-nodepool || podvm-multi-pod-cidrs || (authn && !authn-spire) || authn-permissive || health"
+    LEG_FAIL_FAST=true
+    LEG_GINKGO_TIMEOUT=45m
+    ;;
+  # The "podvm k8s upgrade" entry: one cluster that gets etcd encryption
+  # after its create and then a new Kubernetes version. A node of this
+  # backend runs the version of its node image, so the run builds the node
+  # image of that version too and loads it, which no other leg needs. The
+  # version is the one that the entry upgrades to,
+  # podvmUpgradeKubernetesVersion in controller/test/e2e/tenant_test.go.
+  upgrade)
+    LEG_LABEL_FILTER="podvm-upgrade || health"
+    LEG_GINKGO_TIMEOUT=45m
+    LEG_UPGRADE_VERSION=1.37.0
+    ;;
+esac
+
+SCENARIOS="${PODVM_E2E_SCENARIOS:-${LEG_SCENARIOS}}"
 RUN_LIMIT_MINUTES="${PODVM_E2E_RUN_LIMIT:-75}"
 # The specs of controller/test/e2e, the suite that the other E2E lanes run.
 SUITE="${PODVM_E2E_SUITE:-true}"
-LABEL_FILTER="${NKE_E2E_LABEL_FILTER:-podvm-happy-path || health}"
-GINKGO_TIMEOUT="${NKE_E2E_GINKGO_TIMEOUT:-30m}"
-FAIL_FAST="${NKE_E2E_FAIL_FAST:-false}"
+LABEL_FILTER="${NKE_E2E_LABEL_FILTER:-${LEG_LABEL_FILTER}}"
+GINKGO_TIMEOUT="${NKE_E2E_GINKGO_TIMEOUT:-${LEG_GINKGO_TIMEOUT}}"
+FAIL_FAST="${NKE_E2E_FAIL_FAST:-${LEG_FAIL_FAST}}"
 # The deploy path of this lane turns authentication on. An authentication spec
 # that finds none must fail and not skip, as in ci/nico-vms-e2e.sh: a skip
 # would hide that the deploy path lost it. The specs read the variable.
 export NKE_E2E_REQUIRE_AUTHN="${NKE_E2E_REQUIRE_AUTHN:-true}"
 # The Kubernetes version of a second node image, for an upgrade.
-UPGRADE_VERSION="${PODVM_E2E_UPGRADE_VERSION:-}"
+UPGRADE_VERSION="${PODVM_E2E_UPGRADE_VERSION:-${LEG_UPGRADE_VERSION}}"
 export KIND_CLUSTER_NAME="${KIND_CLUSTER_NAME:-podvm}"
 # up.sh and down.sh read these three.
 export PODVM_KIND_STATE_DIR="${WORK_DIR}/podvm-kind"
@@ -1014,6 +1072,7 @@ step_machine_check() {
     aarch64) HOST_ARCH=arm64 ;;
     *) fail "unsupported architecture $(uname -m)" ;;
   esac
+  [[ -n "${LEG_LABEL_FILTER}" ]] || fail "PODVM_E2E_LEG is '${LEG}': the legs are scenarios, pools and upgrade"
   if [[ "${SCENARIOS}" != none ]]; then
     for command in ${SCENARIOS}; do
       [[ " 1 2 3 8 10 " == *" ${command} "* ]] || fail "PODVM_E2E_SCENARIOS names ${command}: this script has scenarios 1, 2, 3, 8 and 10"
@@ -1843,12 +1902,13 @@ suite_results() {
 # backend-e2e-lib.sh accepts. Four things differ from that script:
 #   - -test.run. The binary also carries the unit tests of the package, which
 #     the merge gate runs. They are no part of this lane.
-#   - -ginkgo.fail-fast only with NKE_E2E_FAIL_FAST=true. The default filter
-#     selects one cluster, and a run that goes on after a spec failed shows
-#     each spec that fails. A filter that selects more than one cluster needs
-#     it: the specs keep a cluster after a failure, that cluster keeps the
-#     address of the control plane Service and half of the volumes, and the
-#     next cluster would only wait for both.
+#   - -ginkgo.fail-fast only in a leg that names it, or with
+#     NKE_E2E_FAIL_FAST=true. A filter that selects one cluster needs none,
+#     and a run that goes on after a spec failed shows each spec that fails.
+#     A filter that selects more than one cluster needs it: the specs keep a
+#     cluster after a failure, that cluster keeps the address of the control
+#     plane Service and half of the volumes, and the next cluster would only
+#     wait for both.
 #   - A JSON report beside the JUnit report. The lines of this step and the
 #     digest of a failure read it.
 #   - The output goes to a file of the diagnostics, as that of each other
@@ -1916,7 +1976,7 @@ mkdir -p "${STATE_DIR}" "${WORK_DIR}" "${PRIVATE_DIR}"
 chmod 700 "${PRIVATE_DIR}"
 rm -f "${DIAGNOSTICS_MARKER}" "${STATE_DIR}/step-times.tsv" "${STATE_DIR}/failure.txt"
 RUN_DEADLINE=$((SECONDS + RUN_LIMIT_MINUTES * 60))
-log "run ${RUN_ID}: scenarios ${SCENARIOS}, specs $([[ "${SUITE}" == true ]] && echo "'${LABEL_FILTER}'" || echo none)${UPGRADE_VERSION:+, a node image of Kubernetes ${UPGRADE_VERSION}}, limit ${RUN_LIMIT_MINUTES} min, diagnostics in ${STATE_DIR}, work files in ${WORK_DIR}"
+log "run ${RUN_ID}, leg ${LEG}: scenarios ${SCENARIOS}, specs $([[ "${SUITE}" == true ]] && echo "'${LABEL_FILTER}'" || echo none)${UPGRADE_VERSION:+, a node image of Kubernetes ${UPGRADE_VERSION}}, limit ${RUN_LIMIT_MINUTES} min, diagnostics in ${STATE_DIR}, work files in ${WORK_DIR}"
 start_state_monitor
 
 # The limits are those of the plan of the lane, section 3: about four times
