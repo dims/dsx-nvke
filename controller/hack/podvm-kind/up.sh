@@ -89,6 +89,37 @@ workers() { nodes | grep -v -- '-control-plane$'; }
 # not to a pipe, because curl cannot take back what it wrote to a pipe.
 fetch() { curl -fsSL --retry 8 --retry-all-errors --retry-max-time 240 -o "$2" "$1"; }
 
+# helm_install RELEASE ARGS...: helm upgrade --install on the kind cluster,
+# four times at most, with 20 s, 60 s and 120 s between the tries. A chart
+# fetch that fails, as on an error of the place that serves the chart, then
+# does not end the step. The waits grow, because such a place can fail for
+# some minutes and a try right after the failure can meet the same fault.
+# helm upgrade --install is safe to call again: it goes on with the release
+# that is there. Only a helm that fails within a minute is called again: a
+# fetch fails in seconds, and a helm that waited for its pods and gave up
+# would give up again. Each failure that gets one more try prints one line
+# with the release and the error of helm. The last failure ends the step with
+# what helm said and with its exit code.
+helm_install() {
+  local attempt started rc err reason
+  local -a waits=(20 60 120)
+  err="$(mktemp)"
+  for attempt in 1 2 3 4; do
+    started="${SECONDS}"
+    rc=0
+    helm --kube-context "kind-${KIND_CLUSTER_NAME}" upgrade --install "$@" 2>"${err}" || rc=$?
+    cat "${err}" >&2
+    if ((rc == 0 || attempt == 4 || SECONDS - started >= 60)); then
+      rm -f "${err}"
+      return "${rc}"
+    fi
+    reason="$(grep -m 1 -i 'error' "${err}" || tail -n 1 "${err}")"
+    printf 'podvm-kind: helm upgrade --install %s failed with exit code %s, try %s of 4: %s; the next try starts in %s s\n' \
+      "$1" "${rc}" "${attempt}" "${reason:0:240}" "${waits[attempt - 1]}" >&2
+    sleep "${waits[attempt - 1]}"
+  done
+}
+
 # The image of a kind node, as kind.yaml names it, through the Docker Hub
 # mirror when one is set. It has the modprobe that a privileged container
 # needs to load a kernel module.
@@ -348,7 +379,7 @@ step_kata() {
     fi
   done
   log "Kata Containers ${KATA_VERSION}"
-  helm --kube-context "kind-${KIND_CLUSTER_NAME}" upgrade --install kata-deploy \
+  helm_install kata-deploy \
     oci://ghcr.io/kata-containers/kata-deploy-charts/kata-deploy --version "${KATA_VERSION}" \
     --namespace kube-system "${values[@]}" --wait --timeout 15m
 }
@@ -356,7 +387,7 @@ step_kata() {
 step_metallb() {
   local _
   log "MetalLB ${METALLB_VERSION}"
-  helm --kube-context "kind-${KIND_CLUSTER_NAME}" upgrade --install metallb metallb \
+  helm_install metallb metallb \
     --repo https://metallb.github.io/metallb --version "${METALLB_VERSION}" \
     --namespace metallb-system --create-namespace --wait --timeout 10m
   # The webhook of MetalLB can refuse the pool for some seconds after the wait.
@@ -430,7 +461,7 @@ step_storage() {
     fi
   done
   log "local static provisioner ${LOCAL_STATIC_PROVISIONER_VERSION}"
-  helm --kube-context "kind-${KIND_CLUSTER_NAME}" upgrade --install local-static-provisioner local-static-provisioner \
+  helm_install local-static-provisioner local-static-provisioner \
     --repo https://kubernetes-sigs.github.io/sig-storage-local-static-provisioner \
     --version "${LOCAL_STATIC_PROVISIONER_VERSION}" \
     --namespace local-static-provisioner --create-namespace \
