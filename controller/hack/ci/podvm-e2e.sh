@@ -34,6 +34,7 @@
 #                             the two guest builds do not run
 #   PODVM_E2E_SCENARIOS       the scenarios to run, out of "1 2 3 8 10" (default: all five)
 #   PODVM_E2E_RUN_LIMIT       minutes after which the run stops itself (default: 75)
+#   PODVM_E2E_SUITE           "false" leaves out the specs of controller/test/e2e (default: true)
 #   CAPNICO_SOURCE_DIR        a writable copy of the CAPNICo module (default: a copy of the Go module)
 #   GITHUB_TOKEN              for clusterctl, which reads provider manifests through the GitHub API.
 #                             No other program of the run gets it
@@ -45,7 +46,7 @@
 #   13 guest-image         18 kata-check         23 api-access          28 scenario-8-delete
 #   14 kata-deploy-image   19 image-load         24 scenario-1          29 scenario-8-reboot
 #   15 base-image          20 cluster-api        25 scenario-2          30 scenario-10
-#                                                                       31 teardown
+#   32 suite-build                                                      31 teardown
 #
 # No shell trace anywhere: a trace writes the token of the API into the log.
 
@@ -77,6 +78,8 @@ PRIVATE_DIR="${WORK_DIR}/private"
 KEEP="${NKE_E2E_KEEP:-}"
 SCENARIOS="${PODVM_E2E_SCENARIOS:-1 2 3 8 10}"
 RUN_LIMIT_MINUTES="${PODVM_E2E_RUN_LIMIT:-75}"
+# The specs of controller/test/e2e, the suite that the other E2E lanes run.
+SUITE="${PODVM_E2E_SUITE:-true}"
 export KIND_CLUSTER_NAME="${KIND_CLUSTER_NAME:-podvm}"
 # up.sh and down.sh read these three.
 export PODVM_KIND_STATE_DIR="${WORK_DIR}/podvm-kind"
@@ -91,6 +94,8 @@ UP="${PODVM_KIND_DIR}/up.sh"
 DOWN="${PODVM_KIND_DIR}/down.sh"
 KATA_SRC="${WORK_DIR}/kata-containers"
 NVKECTL_BIN="${WORKSPACE_ROOT}/cli/bin/nvkectl"
+# The test binary of the suite. In the work directory: it is no diagnostic.
+E2E_BIN="${WORK_DIR}/nvke-e2e.test"
 SIM_PID_FILE="${PODVM_KIND_STATE_DIR}/nico-sim/nico-sim.pid"
 PORT_FORWARD_PID_FILE="${PRIVATE_DIR}/port-forward.pid"
 # The names of the pages: the example cluster, its address, the node network
@@ -142,7 +147,7 @@ declare -A STEP_CODES=(
   [images]=16 [host-cluster]=17 [kata-check]=18 [image-load]=19 [cluster-api]=20
   [capnico-sim]=21 [management-plane]=22 [api-access]=23 [scenario-1]=24 [scenario-2]=25
   [scenario-3]=26 [scenario-8-add]=27 [scenario-8-delete]=28 [scenario-8-reboot]=29
-  [scenario-10]=30 [teardown]=31
+  [scenario-10]=30 [teardown]=31 [suite-build]=32
 )
 CURRENT_STEP=""
 STEP_DEADLINE=0
@@ -877,6 +882,7 @@ step_machine_check() {
     [[ " 1 2 3 8 10 " == *" ${command} "* ]] || fail "PODVM_E2E_SCENARIOS names ${command}: this script has scenarios 1, 2, 3, 8 and 10"
   done
   wants 1 || fail "PODVM_E2E_SCENARIOS has no scenario 1, which makes the cluster of each other scenario"
+  [[ "${SUITE}" == true || "${SUITE}" == false ]] || fail "PODVM_E2E_SUITE is '${SUITE}': it takes true or false"
   docker info >/dev/null 2>&1 || fail "cannot reach the Docker daemon"
   [[ "$(id -u)" -eq 0 ]] || sudo -n true 2>/dev/null ||
     fail "sudo with no password is required: up.sh calls modprobe, sysctl and losetup"
@@ -927,6 +933,30 @@ probe_docker_daemon() {
     awk '$2 == "/daemon-dev" {print $3; exit}' /proc/mounts)" ||
     fail "a container cannot look at /dev of the Docker daemon"
   log "Docker daemon: it sees the work directory, its /etc/mke2fs.conf is ${DAEMON_MKE2FS_CONF}, its /dev is a ${DAEMON_DEV:-file system of no known kind}"
+}
+
+# The specs of controller/test/e2e as one test binary, built as
+# ci/nico-vms-e2e.sh builds it: through go.work, with no cgo, and three times
+# at most. Early in the run, so that a suite that does not compile costs
+# minutes and not the whole set up.
+step_suite_build() {
+  local attempt rc file="${STATE_DIR}/suite-build.log"
+  printf '%s\n' "${file}" >"${STATE_DIR}/step-log.txt"
+  for attempt in 1 2 3; do
+    rc=0
+    printf '=== %s go test -c, attempt %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "${attempt}" >>"${file}"
+    # `|` makes go fall back to a direct fetch on any proxy error; the default
+    # `,` only does so on 404 and 410.
+    limited env CGO_ENABLED=0 GOPROXY="${GOPROXY:-https://proxy.golang.org|direct}" \
+      go -C "${CONTROLLER_ROOT}/test/e2e" test -c -o "${E2E_BIN}" . >>"${file}" 2>&1 || rc=$?
+    ((rc == 0)) && break
+    ((attempt < 3)) ||
+      fail "the specs of controller/test/e2e did not compile in three tries; the end of the output is below, and all of it is in ${file}"
+    log "the build of the suite failed, attempt ${attempt} of 3; trying again"
+    sleep $((attempt * 20))
+  done
+  [[ -x "${E2E_BIN}" ]] || fail "go test -c left no test binary at ${E2E_BIN}"
+  log "the suite is built: $(du -h "${E2E_BIN}" | cut -f1) at ${E2E_BIN}"
 }
 
 # git_clone ARGUMENTS...: a clone that tries three times.
@@ -1539,6 +1569,9 @@ start_state_monitor
 # the time that each step took on amd64. The two guest builds stand for the
 # guest files from an artifact there, and have limits of their own.
 run_step machine-check 5 step_machine_check
+if [[ "${SUITE}" == true ]]; then
+  run_step suite-build 10 step_suite_build
+fi
 run_step guest-kernel 15 step_guest_kernel
 run_step guest-image 15 step_guest_image
 if [[ "${HOST_ARCH}" == arm64 ]]; then
