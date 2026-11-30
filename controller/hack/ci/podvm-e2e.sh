@@ -345,7 +345,11 @@ wait_for() {
 # ── Diagnostics and cleanup ─────────────────────────────────────────────────
 
 # Same redaction as ci/nico-vms-e2e.sh, with one more rule for a service
-# account token. Fails closed: a leftover match means no SAFE_TO_UPLOAD marker.
+# account token. The reports of the suite carry the output of the specs once
+# more, in JSON and in XML, where a quote is \" or &#34;. So the two rules
+# that look for a key and its value take those forms of the quote too, and a
+# value ends at a backslash or an ampersand, which keeps both formats valid.
+# Fails closed: a leftover match means no SAFE_TO_UPLOAD marker.
 redact_diagnostics() {
   local file
   local -a files=()
@@ -355,8 +359,8 @@ redact_diagnostics() {
       -e 's/[a-z0-9]{6}\.[a-z0-9]{16}/REDACTED-KUBEADM-TOKEN/g' \
       -e 's/(--certificate-key[=[:space:]]+)[0-9a-fA-F]{64}/\1REDACTED/g' \
       -e 's/(discovery-token-ca-cert-hash[=[:space:]]+sha256:)[0-9a-fA-F]{64}/\1REDACTED/g' \
-      -e 's/((apiEncryptionKey|api_encryption_key|certificateKey|certificate_key|client-key-data)[" ]*[:=][" ]*)[^",[:space:]]+/\1REDACTED/g' \
-      -e 's/((spireJoinToken|spire_join_token|joinToken|join_token)[" ]*[:=][" ]*)[^",[:space:]]+/\1REDACTED/g' \
+      -e 's/((apiEncryptionKey|api_encryption_key|certificateKey|certificate_key|client-key-data)(\\?"|&#34;| )*[:=](\\?"|&#34;| )*)[^"\\&,[:space:]]+/\1REDACTED/g' \
+      -e 's/((spireJoinToken|spire_join_token|joinToken|join_token)(\\?"|&#34;| )*[:=](\\?"|&#34;| )*)[^"\\&,[:space:]]+/\1REDACTED/g' \
       -e 's/(-joinToken[=[:space:]]+)[^[:space:]]+/\1REDACTED/g' \
       -e 's/eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/REDACTED-JWT/g' \
       "${file}" || return 1
@@ -367,8 +371,8 @@ redact_diagnostics() {
     -e '[a-z0-9]{6}\.[a-z0-9]{16}' \
     -e 'certificate-key[=[:space:]]+[0-9a-fA-F]{64}' \
     -e 'discovery-token-ca-cert-hash[=[:space:]]+sha256:[0-9a-fA-F]{64}' \
-    -e '(apiEncryptionKey|api_encryption_key|certificateKey|certificate_key|client-key-data)[" ]*[:=][" ]*[A-Za-z0-9+/=]{20,}' \
-    -e '(spireJoinToken|spire_join_token|joinToken|join_token)[" ]*[:=][" ]*[^",[:space:]]{12,}' \
+    -e '(apiEncryptionKey|api_encryption_key|certificateKey|certificate_key|client-key-data)(\\?"|&#34;| )*[:=](\\?"|&#34;| )*[A-Za-z0-9+/=]{20,}' \
+    -e '(spireJoinToken|spire_join_token|joinToken|join_token)(\\?"|&#34;| )*[:=](\\?"|&#34;| )*[^"\\&,[:space:]]{12,}' \
     -e '-joinToken[=[:space:]]+[^[:space:]]{12,}' \
     -e 'eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}' \
     -- "${files[@]}" >/dev/null; then
@@ -427,8 +431,10 @@ stop_state_monitor() {
 digest() {
   local title="$1" file="${STATE_DIR}/$2" lines="$3" pattern="${4:-}"
   [[ -s "${file}" ]] || return 0
-  # A list with nothing in it is no section.
+  # A list with nothing in it is no section: the words of kubectl for it, and
+  # the answer of the API of NVKE for a cluster that it does not have.
   grep -q -v '^No resources found' "${file}" || return 0
+  [[ "$(tr -d '[:space:]' <"${file}" | head -c 13)" != '{"nodes":[]}' ]] || return 0
   printf '[podvm-e2e] ---- %s (%s)\n' "${title}" "$2"
   # Long lines are cut, so that one line of JSON does not fill the job log.
   if [[ -n "${pattern}" ]]; then
@@ -438,12 +444,29 @@ digest() {
   fi
 }
 
+# The specs of controller/test/e2e that failed, each with the place of the
+# failure and the first lines of its message, from the JSON report of Ginkgo.
+suite_failures_digest() {
+  local report="${STATE_DIR}/suite/report.json" failures
+  [[ -s "${report}" ]] || return 0
+  # shellcheck disable=SC2016  # jq reads its own variables
+  failures="$(jq -r '.[0].SpecReports[]?
+    | select(.LeafNodeType == "It" and (.State | IN("failed", "panicked", "timedout", "interrupted", "aborted")))
+    | "\(.State): \(((.ContainerHierarchyTexts // []) + [.LeafNodeText]) | join(" "))",
+      "  at \(.Failure.Location.FileName // "a place that the report does not name"):\(.Failure.Location.LineNumber // 0)",
+      ((.Failure.Message // "") | split("\n") | .[0:8][] | "  " + .)' "${report}" 2>/dev/null)" || return 0
+  [[ -n "${failures}" ]] || return 0
+  printf '[podvm-e2e] ---- the specs that failed (suite/report.json)\n'
+  cut -c1-600 <<<"${failures}"
+}
+
 # One try on a runner costs minutes, so the job log itself must say why a run
 # failed, with no download of the upload. This runs after the redaction and
 # reads only files of the state directory, so each line went through it.
 print_failure_digest() {
-  local step_log
+  local step_log file
   printf '[podvm-e2e] ==== what the diagnostics say about the failure\n'
+  suite_failures_digest
   if [[ -s "${STATE_DIR}/step-log.txt" ]]; then
     step_log="$(cat "${STATE_DIR}/step-log.txt")"
     digest "the end of the output of the step" "${step_log#"${STATE_DIR}"/}" 80
@@ -456,6 +479,11 @@ print_failure_digest() {
   digest "the reason of the provider for each machine" podvmmachine-reasons.txt 12
   digest "the control plane pods, claims and Service" control-plane-pods.txt 20
   digest "the nodes of the tenant cluster" tenant-nodes.txt 12
+  for file in "${STATE_DIR}"/tenants/*-nodes.txt; do
+    [[ -e "${file}" ]] || continue
+    digest "the nodes of the tenant cluster that the specs left" "${file#"${STATE_DIR}"/}" 12
+  done
+  digest "what the specs wrote about a cluster that did not come up" suite/tenant-diagnostics.json 3
   digest "the nodes as NVKE has them" api-nodes.json 5
   digest "errors of the NVKE controller" nvke-controller.log 25 'error|fail'
   digest "errors of the provider" podvm-provider.log 15 'error|fail'
@@ -560,7 +588,7 @@ machine_facts_summary() {
 
 collect_diagnostics() {
   local -a host=(kubectl --context "kind-${KIND_CLUSTER_NAME}")
-  local pod name node namespace
+  local pod name node namespace tenant token
   mkdir -p "${STATE_DIR}"
   capture docker-ps.txt docker ps --all --no-trunc
   capture docker-networks.txt docker network ls
@@ -641,6 +669,29 @@ collect_diagnostics() {
       api "${API}/api/clusters" >"${STATE_DIR}/api-clusters.json" 2>&1
       api "${API}/api/nodes?clusterName=${CLUSTER}" >"${STATE_DIR}/api-nodes.json" 2>&1
     fi
+    # A cluster that the specs of controller/test/e2e made and kept after a
+    # spec failed. Tenant access publishes its kubeconfig as a Secret of the
+    # host cluster. The copy goes to the private directory, and only what
+    # kubectl prints with it goes to the diagnostics.
+    mkdir -p "${PRIVATE_DIR}"
+    while IFS= read -r name; do
+      [[ -n "${name}" && "${name}" != "${CLUSTER}" ]] || continue
+      mkdir -p "${STATE_DIR}/tenants"
+      tenant="${PRIVATE_DIR}/tenant-${name}.kubeconfig"
+      timeout 30 "${host[@]}" -n nvke-system get secret "${name}-kubeconfig" -o jsonpath='{.data.value}' 2>/dev/null |
+        base64 -d >"${tenant}" 2>/dev/null
+      if [[ -s "${tenant}" ]]; then
+        capture "tenants/${name}-nodes.txt" kubectl --kubeconfig "${tenant}" get nodes -o wide
+        capture "tenants/${name}-pods.txt" kubectl --kubeconfig "${tenant}" get pods -A -o wide
+        capture "tenants/${name}-events.txt" kubectl --kubeconfig "${tenant}" get events -A --sort-by=.lastTimestamp
+      fi
+      # With a token of its own: the token of the scenarios lasts one hour.
+      if [[ -n "${API}" ]] && token="$(timeout 30 "${host[@]}" -n nke-clients create token nke-client --audience https://nke.tilt.local 2>/dev/null)"; then
+        curl -sS --max-time 30 -H "Authorization: Bearer ${token}" "${API}/api/nodes?clusterName=${name}" \
+          >"${STATE_DIR}/tenants/${name}-api-nodes.json" 2>&1
+      fi
+    done < <(timeout 30 "${host[@]}" -n nvke-system get clusters.cluster.x-k8s.io \
+      -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}' 2>/dev/null)
     # Kata in each kind node: the files of the guest, the configuration of
     # the runtime class, what the runtime says about itself, and the pods and
     # containers of the node. The journal of the node, with containerd, the
