@@ -507,6 +507,27 @@ var _ = DescribeTableSubtree("NVKE with backend", withNicoVMSReleaseEntries(
 		options:  nvke.Options{Provision: 15 * time.Minute, Delete: 10 * time.Minute, Poll: 5 * time.Second},
 		validate: validations{controlPlaneController: true, controlPlaneControllerScaleDown: true},
 	}),
+	// The upgrade of the Kubernetes version on a cluster of the podvm
+	// backend. A node of that backend runs the version of its node image, so
+	// the request names the machine template with the image of the new
+	// version, see requestControlPlaneUpgrade, and the pod VM lane builds
+	// that image when PODVM_E2E_UPGRADE_VERSION names the version. The chain
+	// of the other upgrade entry needs images that no page of the backend
+	// has, so the entry names its own target.
+	//
+	// The cluster is not encrypted at its create, and the entry turns etcd
+	// encryption on before the upgrade. The upgrade then replaces each
+	// control plane node, so it also shows that a new node joins a cluster
+	// that was encrypted after its create.
+	Entry("podvm k8s upgrade", Ordered, ContinueOnFailure, Label("podvm", "podvm-upgrade"), testSpec{
+		buildSpec: podvmSpec,
+		shape: clusterShape{
+			controlPlaneConfig: &nvke.ControlPlaneConfigSpec{DesiredCount: 3},
+			workerPools:        []nvke.NodePoolSpec{{DesiredNodeCount: 1}},
+		},
+		options:  nvke.Options{Provision: 15 * time.Minute, Upgrade: 30 * time.Minute, Delete: 10 * time.Minute, Poll: 5 * time.Second},
+		validate: validations{brownfieldEtcdEncryption: true, upgrade: true, upgradeTo: podvmUpgradeKubernetesVersion},
+	}),
 	// The only entry that runs on hardware, and so the only one needing
 	// -e2e.environment. Opt-in via the "nico-forge" label, and that label
 	// alone: everything above runs against a simulator on the runner, while
@@ -2080,6 +2101,10 @@ func nicoNodePoolSpecs(pools []nvke.NodePoolSpec, defaultName, defaultNodeNamePr
 const (
 	podvmKubernetesVersion = "1.36.4"
 	podvmCNIVersion        = "2.4.2"
+	// The version of the second node image, which scenario 7 of that folder
+	// builds from kindest/node:v1.37.0 and the pod VM lane builds for its
+	// upgrade leg.
+	podvmUpgradeKubernetesVersion = "1.37.0"
 	// The reservation of the worker pool in that example. The control plane
 	// skeleton has the same value, because the default is more memory than
 	// the guest of a pod has.
