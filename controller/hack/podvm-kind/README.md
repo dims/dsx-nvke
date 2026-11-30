@@ -433,6 +433,19 @@ shows what does not start.
 After this step `kubectl --context kind-podvm get pv` shows one more volume,
 of the class `standard`. It is the volume of the SPIRE server.
 
+The three Cluster API controllers and the provider read the kubeconfig Secret
+of each new cluster. With `nvkeOIDCAuth` that kubeconfig has no client
+certificate: its user is the SPIRE exec-auth plugin. One script gives the four
+Deployments the plugin and the workload API of SPIRE. It takes the current
+context of the kubeconfig, which section 5 set to `kind-podvm`:
+
+```bash
+controller/hack/apply-capi-spiffe-exec-auth.sh
+```
+
+It prints `patching` for the four Deployments, `skip` for the one of CAPD,
+which is not here, and `successfully rolled out` for each of the four.
+
 ## 7. Create a cluster
 
 ```bash

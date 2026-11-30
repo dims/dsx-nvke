@@ -1632,6 +1632,13 @@ step_management_plane() {
   CALL_LIMIT=200 kh -n nvke-controller rollout status deployment/nvke-controller --timeout=180s >/dev/null ||
     fail "the NVKE controller did not roll out in 180 s"
   kh get clusterrole nvke-controller-podvm >/dev/null || fail "the ClusterRole nvke-controller-podvm is not there"
+  # With nvkeOIDCAuth the kubeconfig Secret of a tenant cluster names the
+  # SPIRE exec-auth plugin. The three Cluster API controllers and the provider
+  # read that Secret, so each of their Deployments gets the plugin and the
+  # workload API of SPIRE. It comes after SPIRE: the patch mounts the CSI
+  # driver of SPIRE, and the script waits for a Deployment only when that
+  # driver is registered.
+  run_logged exec-auth.log controller/hack/apply-capi-spiffe-exec-auth.sh --kubeconfig "${KUBECONFIG}"
 }
 
 # kubectl takes a free local port and says which. A later start, after the
