@@ -528,6 +528,26 @@ var _ = DescribeTableSubtree("NVKE with backend", withNicoVMSReleaseEntries(
 		options:  nvke.Options{Provision: 15 * time.Minute, Upgrade: 30 * time.Minute, Delete: 10 * time.Minute, Poll: 5 * time.Second},
 		validate: validations{brownfieldEtcdEncryption: true, upgrade: true, upgradeTo: podvmUpgradeKubernetesVersion},
 	}),
+	// The CLI row of the podvm backend, in the shape of the two "via nvkectl"
+	// entries above: one control plane node, no worker at the create, and
+	// the nvkectl binary in the place of the API client. The scenarios of
+	// controller/hack/podvm-kind send the same commands by hand. Here the
+	// specs read back what each command did, and the node pool spec makes a
+	// worker pool with the request of this backend.
+	//
+	// The specs of the CLI carry the label "nvkectl" in each entry. The entry
+	// itself has "podvm-nvkectl", so that the filter of a lane of another
+	// backend never selects a part of it. The pod VM lane gives the binary to
+	// the specs in NVKECTL_BIN.
+	Entry("podvm via nvkectl", Ordered, ContinueOnFailure, Label("podvm", "podvm-nvkectl"), testSpec{
+		buildSpec: podvmSpec,
+		shape: clusterShape{
+			controlPlaneConfig: &nvke.ControlPlaneConfigSpec{DesiredCount: 1},
+		},
+		options:   nvke.Options{Provision: 15 * time.Minute, Delete: 10 * time.Minute, Poll: 5 * time.Second},
+		createVia: clientNvkectl,
+		validate:  validations{provisioningOnly: true},
+	}),
 	// The only entry that runs on hardware, and so the only one needing
 	// -e2e.environment. Opt-in via the "nico-forge" label, and that label
 	// alone: everything above runs against a simulator on the runner, while

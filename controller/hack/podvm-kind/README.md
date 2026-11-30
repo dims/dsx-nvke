@@ -643,8 +643,9 @@ The lane `PodVM E2E` (`.github/workflows/podvm-e2e.yml`) runs that target on
 amd64, in legs. A leg is one run of the script on a runner of its own, with
 its own scenarios and its own label filter. The script names both for each
 leg, and `PODVM_E2E_LEG` says which leg a run is: the legs are `scenarios`,
-`pools` and `upgrade`. A run with no leg named is the leg `scenarios`, which
-is the run that this section describes. This is the run of the leg `pools`:
+`pools`, `upgrade` and `controller`. A run with no leg named is the leg
+`scenarios`, which is the run that this section describes. This is the run of
+the leg `pools`:
 
 ```bash
 PODVM_E2E_LEG=pools make test-e2e-podvm-ci
