@@ -35,9 +35,11 @@
 # each kind node pulls the images of Docker Hub through it. A CI runner needs
 # that, because many runners share one address towards Docker Hub.
 #
-# The steps host and sim load kernel modules with modprobe, as root. Where the
-# machine refuses that, as a CI runner whose sudo has no CAP_SYS_MODULE does, a
-# privileged container of the Docker daemon loads them.
+# The steps host and sim load kernel modules with modprobe, as root. Where that
+# does not work, as on a CI runner that is a container with no module files, a
+# privileged container of the Docker daemon loads them: with the module files
+# of the daemon, or with those of NKE_E2E_HOST_MODULES_DIR of this machine,
+# where a workflow stages them.
 
 set -euo pipefail
 
@@ -97,30 +99,86 @@ node_image() {
   printf '%s' "${NKE_E2E_DOCKERHUB_MIRROR:+${NKE_E2E_DOCKERHUB_MIRROR}/}${image}"
 }
 
-# load_modules MODULE...: a module that the kernel has stays as it is. modprobe
-# as root is the way of a machine of a person. A CI runner can refuse it,
-# because sudo there has no CAP_SYS_MODULE. Then a privileged container of the
-# Docker daemon loads the module, as e2e_host_loads_openvswitch does it for the
-# other lanes. That helper knows the one module openvswitch, and it can also
-# take the module files from the runner when the Docker daemon has none. The
-# modules of Kata take the first of its two ways here.
+# module_there MODULE: the kernel has the module, loaded or built in.
+module_there() {
+  local module="$1" builtin
+  [[ -e "/sys/module/${module}" ]] && return 0
+  for builtin in "/lib/modules/$(uname -r)/modules.builtin" "${NKE_E2E_HOST_MODULES_DIR:-/lib/modules}/$(uname -r)/modules.builtin"; do
+    [[ -r "${builtin}" ]] || continue
+    sed 's#.*/##; s/\.ko$//; s/-/_/g' "${builtin}" | grep -Fxq "${module}" && return 0
+  done
+  return 1
+}
+
+# docker_modprobe IMAGE MODULE...: modprobe in a privileged container of the
+# Docker daemon, in the two ways of e2e_host_loads_openvswitch. First with the
+# module files of the machine that runs the daemon. Then with the module files
+# of this machine, streamed into the container: those of
+# NKE_E2E_HOST_MODULES_DIR, where a workflow stages them for a runner that has
+# none, or else /lib/modules.
+docker_modprobe() {
+  local image="$1" kernel root="${NKE_E2E_HOST_MODULES_DIR:-/lib/modules}"
+  shift
+  kernel="$(uname -r)"
+  if docker run --rm --privileged -v /lib/modules:/lib/modules:ro --entrypoint modprobe "${image}" -a "$@"; then
+    return 0
+  fi
+  if [[ ! -d "${root}/${kernel}" ]]; then
+    log "this machine has no module files in ${root}/${kernel} to hand to a container"
+    return 1
+  fi
+  log "handing the module files of ${root}/${kernel} of this machine to a privileged container"
+  # shellcheck disable=SC2016  # the shell of the container expands its own arguments
+  tar -C "${root}" -cf - "${kernel}" |
+    docker run --rm --privileged -i --entrypoint /bin/sh "${image}" -c \
+      'mkdir -p /lib/modules && tar -C /lib/modules -xf - && exec modprobe -a "$@"' modprobe "$@"
+}
+
+# open_module_device MODULE: for a module with a device node that is there
+# before the module is. The kernel loads such a module by itself at the first
+# open of the node, with the module files of the machine and not of a
+# container.
+open_module_device() {
+  local node
+  case "$1" in
+    vhost_net) node=/dev/vhost-net ;;
+    vhost_vsock) node=/dev/vhost-vsock ;;
+    *) return 0 ;;
+  esac
+  [[ -c "${node}" ]] || return 0
+  log "opening ${node}, so that the kernel loads $1 by itself"
+  as_root sh -c ": <${node}" 2>/dev/null || true
+}
+
+# load_modules MODULE...: a module that the kernel has, loaded or built in,
+# stays as it is. modprobe as root is the way of a machine of a person. A CI
+# runner is a container: its sudo can lack CAP_SYS_MODULE, and it can have no
+# /lib/modules at all. Then a privileged container of the Docker daemon loads
+# the module, as e2e_host_loads_openvswitch does it for the other lanes. That
+# helper knows the one module openvswitch, so docker_modprobe does the same
+# for each other module. The last way is an open of the device node of the
+# module.
 load_modules() {
-  local module image missing=()
+  local module image missing=() left=()
   for module in "$@"; do
-    [[ -e "/sys/module/${module}" ]] || missing+=("${module}")
+    module_there "${module}" || missing+=("${module}")
   done
   ((${#missing[@]} > 0)) || return 0
   as_root modprobe -a "${missing[@]}" && return 0
-  log "modprobe is refused on this machine: a privileged container loads ${missing[*]}"
+  log "modprobe as root does not load ${missing[*]} on this machine: a privileged container tries"
   image="$(node_image)"
   docker image inspect "${image}" >/dev/null 2>&1 || pull_with_retry "${image}" >&2
   for module in "${missing[@]}"; do
+    module_there "${module}" && continue
     if [[ "${module}" == openvswitch ]]; then
-      e2e_host_loads_openvswitch "${image}" >&2
+      e2e_host_loads_openvswitch "${image}" >&2 || true
     else
-      docker run --rm --privileged -v /lib/modules:/lib/modules:ro --entrypoint modprobe "${image}" "${module}"
-    fi || die "cannot load the kernel module ${module}: neither modprobe as root nor a privileged container of the Docker daemon could"
+      docker_modprobe "${image}" "${module}" >&2 || true
+    fi
+    module_there "${module}" || open_module_device "${module}"
+    module_there "${module}" || left+=("${module}")
   done
+  ((${#left[@]} == 0)) || die "cannot load the kernel module(s) ${left[*]}. Tried, in this order: modprobe as root with /lib/modules of this machine; modprobe in a privileged container with /lib/modules of the Docker daemon; modprobe in a privileged container with the module files of ${NKE_E2E_HOST_MODULES_DIR:-/lib/modules}/$(uname -r) of this machine; an open of the device node of the module"
 }
 
 step_host() {
@@ -356,6 +414,11 @@ step_sim() {
   gateway="$(kind_gateway)"
   [[ -n "${gateway}" ]] || die "cannot read the gateway of the Docker network kind"
   load_modules openvswitch
+  # The pod network of a worker has Geneve tunnels. The kernel loads geneve by
+  # itself when Open vSwitch asks for the first tunnel, with the module files
+  # of the machine. This loads it before, where files for it are at hand, and
+  # does not stop the step where they are not.
+  (load_modules geneve) || log "geneve is not loaded: the kernel must load it by itself for the first tunnel of a worker"
   if curl -fsS -m 2 "http://${gateway}:${NICO_SIM_PORT}/healthz" >/dev/null 2>&1; then
     log "something answers on ${gateway}:${NICO_SIM_PORT} already"
     return 0
