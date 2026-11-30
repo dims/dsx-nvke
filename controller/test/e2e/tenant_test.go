@@ -763,7 +763,7 @@ func tenantSubtree(resolve managementResolver) func(spec testSpec) {
 				validateLabelReboot(&test)
 			}
 			if spec.validate.upgrade {
-				validateK8sUpgrade(&test)
+				validateK8sUpgrade(&test, spec.validate.upgradeTo)
 				if spec.validate.cisBenchmarkAfterUpgrade {
 					validateCISBenchmark(&test, "after the upgrade")
 				}
@@ -1125,6 +1125,10 @@ type validations struct {
 	// cisBenchmarkAfterScale scans the cluster while scale has added a node to
 	// each worker pool, before scaling them back down.
 	cisBenchmarkAfterScale bool
+	// upgradeTo is the one Kubernetes version that upgrade goes to, in place
+	// of the chain of upgradeHops. Empty means the chain. Only an entry whose
+	// backend cannot walk the chain sets it, see upgradeTargets.
+	upgradeTo string
 }
 
 // managementCluster is the cluster the controller runs on, which a tenant test reaches
