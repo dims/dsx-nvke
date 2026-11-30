@@ -594,8 +594,12 @@ var _ = DescribeTableSubtree("NVKE with backend", withNicoVMSReleaseEntries(
 			workerPools:        []nvke.NodePoolSpec{{DesiredNodeCount: 1}},
 			etcdEncrypted:      true,
 		},
-		options:  nvke.Options{Provision: 15 * time.Minute, Delete: 10 * time.Minute, Poll: 5 * time.Second},
-		validate: validations{etcdEncryption: true},
+		options: nvke.Options{Provision: 15 * time.Minute, Delete: 10 * time.Minute, Poll: 5 * time.Second},
+		validate: validations{
+			etcdEncryption: true,
+			// What no other entry checks, and what only this backend has.
+			podTrafficAfterCreate: true,
+		},
 	}),
 	// The only entry that runs on hardware, and so the only one needing
 	// -e2e.environment. Opt-in via the "nico-forge" label, and that label
@@ -802,6 +806,9 @@ func tenantSubtree(resolve managementResolver) func(spec testSpec) {
 				validateOIDCPostCreate(&test)
 			}
 			validateNodeReadinessPostCreate(&test)
+			if spec.validate.podTrafficAfterCreate {
+				validatePodTrafficPostCreate(&test)
+			}
 			if spec.validate.cisBenchmark {
 				validateCISBenchmark(&test, "after creation")
 			}
@@ -1219,6 +1226,9 @@ type validations struct {
 	// of the chain of upgradeHops. Empty means the chain. Only an entry whose
 	// backend cannot walk the chain sets it, see upgradeTargets.
 	upgradeTo string
+	// podTrafficAfterCreate checks pod and Service traffic between the nodes
+	// right after the cluster is ready, before a spec changes a node.
+	podTrafficAfterCreate bool
 }
 
 // managementCluster is the cluster the controller runs on, which a tenant test reaches
