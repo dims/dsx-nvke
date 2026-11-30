@@ -29,13 +29,16 @@ include ../make/coverage.mk
 BUILD_VERSION ?= $(shell git describe --tags --always --dirty --match 'v*' 2>/dev/null || echo v0.0.0)
 
 .DEFAULT_GOAL := help
-.PHONY: help test lint controller-gen generate manifests generate-check docker-build \
+.PHONY: help fmt test lint controller-gen generate manifests generate-check docker-build \
 	check-img-repo docker-push-arch docker-manifest
 
 help: ## Show the available targets.
 	@echo "Usage: make <target>"
 	@awk 'BEGIN { FS = ":.*## " } /^[a-z][a-z0-9-]*:.*## / { printf "  %-18s %s\n", $$1, $$2 }' $(MAKEFILE_LIST)
 	@echo
+
+fmt: ## Format the source with golangci-lint's formatters.
+	@$(GOLANGCI_LINT_RUN) fmt ./...
 
 test: ## Run unit tests.
 	@$(COVERAGE_MKDIR)
