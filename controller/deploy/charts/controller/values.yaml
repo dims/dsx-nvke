@@ -815,6 +815,14 @@ spiffe:
   # the ServiceAccount of CAPLL's chart under its default release name. With
   # jwtExchangeEndpoint set, the binding is rendered only when this is set.
   capllManagerSubject: ""
+  # -- Subject the nvke:podvm-manager RBAC binding names for the manager of the
+  # pod VM provider, rendered when capi.rbac.create and capi.rbac.podvm are
+  # true. The provider reads the Node of each Machine in a tenant cluster and
+  # sets its providerID. Defaults to
+  # spiffe://<trustDomain>/<servicePathSegment>/podvm-controller-manager, the
+  # ServiceAccount of the provider's manifests. With jwtExchangeEndpoint set,
+  # the binding is rendered only when this is set.
+  podvmManagerSubject: ""
   # -- SPIRE trust domain. When set, the chart renders ConfigMap rbacConfigMap.name.
   # Required when nvkeOIDCAuth.enabled is true: builds the
   # nvkeOIDCAuth.tenantRbacName SPIFFE subject ID in that ConfigMap. Must equal the
