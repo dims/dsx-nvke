@@ -199,20 +199,24 @@ E2E_BIN="${WORK_DIR}/nvke-e2e.test"
 E2E_CONFIG="${WORK_DIR}/e2e-config.json"
 # The log, the reports and the artifacts of the specs, in the diagnostics.
 SUITE_DIR="${STATE_DIR}/suite"
-# The logs of the commands that pull an image or download what a build needs:
-# the image builds of the lane and what feeds them. run_logged runs such a
-# command again after a fetch fault. Each of them makes an image or a file
-# from nothing, so a second run does no harm.
-FETCHING_LOGS=" guest-kernel-build.log guest-image-build.log kata-deploy-image.log base-image-build.log node-image-build.log controller-image-build.log provider-image-build.log profiles-image-build.log nvkectl-build.log upgrade-image-build.log "
+# The logs of the commands that pull an image or download what a build or an
+# install needs. run_logged runs such a command again after a fetch fault. The
+# image builds of the lane and what feeds them make an image or a file from
+# nothing, so a second run does no harm. The three installs at the end of the
+# list are safe to run again too: install-capnico.sh and deploy-stack.sh apply
+# each object and call helm upgrade --install for each release, and up.sh sim
+# starts the simulator only where none answers. clusterctl init is not in the
+# list: a second call stops at a provider that the first one installed.
+FETCHING_LOGS=" guest-kernel-build.log guest-image-build.log kata-deploy-image.log base-image-build.log node-image-build.log controller-image-build.log provider-image-build.log profiles-image-build.log nvkectl-build.log upgrade-image-build.log capnico-install.log nico-sim-start.log deploy-stack.log "
 # What a fetch fault looks like in such a log: a registry, a mirror or the
 # network failed, and not the build. The first three are the rate limit and
 # the missing layer of the Docker Hub mirror, as Docker and BuildKit print
-# them. The one before the last is the Go proxy, as in build_with_retry of
-# ci/backend-e2e.sh. The last is curl with a status that says nothing about
-# the file: 429, a 5xx, or a 6xx such as the 618 that the release downloads
-# of GitHub gave to the build of the guest image. A 404 is an answer and is
-# not in it.
-FETCH_FAULT='429 Too Many Requests|toomanyrequests|httpReadSeeker: failed open|could not fetch content descriptor|TLS handshake timeout|i/o timeout|connection reset by peer|Temporary failure in name resolution|Could not resolve host|50[234] (Bad Gateway|Service Unavailable|Gateway Time-?out)|proxy\.golang\.org.*(stream error|unexpected EOF|connection reset)|The requested URL returned error: (429|5[0-9][0-9]|6[0-9][0-9])'
+# them. Then comes the Go proxy, as in build_with_retry of ci/backend-e2e.sh.
+# The last two are a status that says nothing about the file: 429, a 5xx, or
+# a 6xx such as the 618 that the release downloads of GitHub gave, as curl
+# prints it for the build of the guest image and as helm prints it for a
+# chart. A 404 is an answer and is not in it.
+FETCH_FAULT='429 Too Many Requests|toomanyrequests|httpReadSeeker: failed open|could not fetch content descriptor|TLS handshake timeout|i/o timeout|connection reset by peer|Temporary failure in name resolution|Could not resolve host|50[234] (Bad Gateway|Service Unavailable|Gateway Time-?out)|proxy\.golang\.org.*(stream error|unexpected EOF|connection reset)|The requested URL returned error: (429|5[0-9][0-9]|6[0-9][0-9])|failed to fetch [^ ]+ : (429|5[0-9][0-9]|6[0-9][0-9])'
 # The seconds before the second, the third and the fourth try. They grow: the
 # place that serves a file can fail for some minutes, and a try right after
 # the failure can meet the same fault.
@@ -2164,7 +2168,7 @@ if [[ "${HOST_ARCH}" == arm64 ]]; then
 fi
 run_step base-image 10 step_base_image
 run_step images 8 step_images
-run_step host-cluster 12 step_host_cluster
+run_step host-cluster 15 step_host_cluster
 run_step kata-check 3 step_kata_check
 run_step image-load 10 step_image_load
 if [[ -n "${UPGRADE_VERSION}" ]]; then
@@ -2175,7 +2179,7 @@ if [[ -n "${UPGRADE_VERSION}" ]]; then
 fi
 run_step cluster-api 5 step_cluster_api
 run_step capnico-sim 6 step_capnico_sim
-run_step management-plane 8 step_management_plane
+run_step management-plane 12 step_management_plane
 run_step api-access 1 step_api_access
 if wants 1; then run_step scenario-1 15 step_scenario_1; fi
 if wants 2; then run_step scenario-2 3 step_scenario_2; fi
