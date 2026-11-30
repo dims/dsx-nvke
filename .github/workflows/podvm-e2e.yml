@@ -187,12 +187,13 @@ jobs:
       # dpkg-dev builds the packages of the base node image, as in
       # backend-e2e.yml. The others are what the guest kernel build of Kata
       # needs on the host, from tools/packaging/static-build/kernel/Dockerfile
-      # of Kata, and zstd for the tarball of the guest image.
+      # of Kata, zstd for the tarball of the guest image, and python3, which
+      # deploy-stack.sh calls. The script asks for each of them at its start.
       - name: Install build packages
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq \
-            bc bison build-essential cpio dpkg-dev flex jq kmod libelf-dev libssl-dev patch rsync zstd
+            bc bison build-essential cpio dpkg-dev flex jq kmod libelf-dev libssl-dev patch python3 rsync zstd
 
       # A worker of the simulator is a container on this runner's kernel, and
       # OVN's ovs-vswitchd loads openvswitch from it, as in backend-e2e.yml.
