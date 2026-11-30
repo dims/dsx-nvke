@@ -390,7 +390,8 @@ attach_loop() {
 # the kind worker a link to the device. The provisioner makes one volume of
 # each link.
 step_storage() {
-  local node place spec name size file dev majmin
+  local node place spec name size file dev majmin pair found
+  local -a attached=()
   mkdir -p "${STATE_DIR}/disks"
   for node in $(workers); do
     log "${node}: ${PLACES_PER_NODE} volume places"
@@ -407,11 +408,26 @@ step_storage() {
         # container whose file has the same path.
         dev="$(as_root "${HERE}/loop-devices.sh" "${file}" | awk 'NR == 1 {print $1}')"
         [[ -n "${dev}" ]] || dev="$(attach_loop "${file}")" || die "cannot attach a loop device to ${file}"
+        attached+=("${dev} ${file}")
         majmin="$(cat "/sys/block/${dev##*/}/dev")"
         docker exec "${node}" sh -c "[ -e ${dev} ] || mknod -m 660 ${dev} b ${majmin%%:*} ${majmin##*:}"
         docker exec "${node}" ln -sfn "${dev}" "/mnt/podvm-disks/${name}"
       done
     done
+  done
+  # down.sh and a later up.sh find these devices with loop-devices.sh, by the
+  # device number and the inode of each file. A file system can give stat
+  # other numbers for a file than the kernel keeps for its loop device.
+  # loop-devices.sh would then find no device, down.sh would detach none, and
+  # nothing would say so. So the proof is here, where the devices are known:
+  # it must print each device of this step with its file.
+  found="$(as_root "${HERE}/loop-devices.sh" "${STATE_DIR}/disks")"
+  for pair in "${attached[@]}"; do
+    if ! grep -Fxq "${pair}" <<<"${found}"; then
+      # shellcheck disable=SC2046  # one argument for each device
+      as_root losetup --detach $(printf '%s\n' "${attached[@]}" | awk '{print $1}') || true
+      die "loop-devices.sh does not find ${pair%% *} by its file ${pair#* }: stat and the kernel do not agree on the device number and the inode of a file in ${STATE_DIR}/disks. down.sh could not detach the loop devices of this host cluster, so this step detached them again. Put PODVM_KIND_STATE_DIR on another file system"
+    fi
   done
   log "local static provisioner ${LOCAL_STATIC_PROVISIONER_VERSION}"
   helm --kube-context "kind-${KIND_CLUSTER_NAME}" upgrade --install local-static-provisioner local-static-provisioner \
