@@ -1609,29 +1609,30 @@ host_kubectl() { timeout 60 kubectl --context "kind-${KIND_CLUSTER_NAME}" "$@"; 
 # that ends, with the result and the name of the spec. No other line of that
 # output reaches the job log: all of it is in the diagnostics, which pass the
 # redaction first.
+#
+# The shell reads the lines itself. An awk in this place can hold them back:
+# mawk, the awk of Ubuntu, reads a pipe in blocks, and each line then came at
+# the end of the suite and not when its spec ended.
 suite_progress() {
-  local line
-  awk '
-    /^(NVKE with backend|controller management-plane health) / { spec = $0; next }
-    /^• \[[0-9.]+ seconds\]$/ {
-      result = $0
-      sub(/^• \[/, "passed in ", result)
-      sub(/ seconds\]$/, " s", result)
-      print "spec " result ": " spec
-      fflush()
-      next
-    }
-    /^(•|S|P) \[(FAILED|PANICKED|TIMEDOUT|INTERRUPTED|ABORTED|SKIPPED|PENDING)\]/ {
-      # "S [SKIPPED] [0.017 seconds]" becomes "skipped in 0.017 s".
-      result = $0
-      sub(/^(•|S|P) \[/, "", result)
-      sub(/\] \[/, " in ", result)
-      sub(/ seconds\]$/, " s", result)
-      sub(/\]$/, "", result)
-      sub(/^SKIPPED/, "skipped", result)
-      print "spec " result ": " spec
-      fflush()
-    }' | while IFS= read -r line; do log "${line}"; done
+  local line spec="" result
+  while IFS= read -r line; do
+    case "${line}" in
+      "NVKE with backend "* | "controller management-plane health "*)
+        spec="${line}"
+        ;;
+      "• ["* | "S ["* | "P ["*)
+        # "• [51.024 seconds]" is a spec that passed. Each other result has
+        # its name first, as in "S [SKIPPED] [0.017 seconds]".
+        if [[ "${line}" =~ ^•\ \[([0-9.]+)\ seconds\]$ ]]; then
+          log "spec passed in ${BASH_REMATCH[1]} s: ${spec}"
+        elif [[ "${line}" =~ ^(•|S|P)\ \[(FAILED|PANICKED|TIMEDOUT|INTERRUPTED|ABORTED|SKIPPED|PENDING)\](\ \[([0-9.]+)\ seconds\])? ]]; then
+          result="${BASH_REMATCH[2]}"
+          [[ "${result}" != SKIPPED ]] || result=skipped
+          log "spec ${result}${BASH_REMATCH[4]:+ in ${BASH_REMATCH[4]} s}: ${spec}"
+        fi
+        ;;
+    esac
+  done
 }
 
 # suite_spec_states: one line for each spec that the filter selected, with its
