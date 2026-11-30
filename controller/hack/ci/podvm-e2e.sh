@@ -113,6 +113,17 @@ PROFILES_IMAGE="docker.local/cwe-profiles:tilt"
 CLUSTERCTL_GITHUB_TOKEN="${GITHUB_TOKEN:-}"
 unset GITHUB_TOKEN GH_TOKEN
 
+# A CI runner can be a pod of a cluster of its own. kubectl, helm, clusterctl
+# and nvkectl then find the service account of that pod: with a kubeconfig
+# whose context names no namespace they take the namespace of the pod, and
+# with no kubeconfig they talk to the cluster of the runner. Both come from
+# these two variables. Without them no program of this run sees that cluster.
+# up.sh also names the namespace default in the context of the kind cluster.
+# The machine facts keep that the variable was there, and not its value.
+IN_KUBERNETES_POD=no
+[[ -z "${KUBERNETES_SERVICE_HOST:-}" ]] || IN_KUBERNETES_POD=yes
+unset KUBERNETES_SERVICE_HOST KUBERNETES_SERVICE_PORT
+
 # A CI runner is no login session: an ARC runner has no USER. The guest image
 # build of Kata reads USER and HOME with nounset, so both get the values of
 # the user database when the environment has none. The machine check looks at
@@ -432,7 +443,7 @@ record_machine_facts() {
     getent group docker
     echo "=== container: /.dockerenv, the environment of Kubernetes, systemd-detect-virt, the cgroup of process 1"
     ls -l /.dockerenv /run/.containerenv 2>&1
-    echo "KUBERNETES_SERVICE_HOST=${KUBERNETES_SERVICE_HOST:-<unset>}"
+    echo "KUBERNETES_SERVICE_HOST was set at the start of the script: ${IN_KUBERNETES_POD}"
     systemd-detect-virt 2>&1
     cat /proc/1/cgroup
     echo "=== capabilities of this process"
@@ -499,7 +510,7 @@ machine_facts_summary() {
     done
   fi
   log "machine facts are in ${STATE_DIR}/machine-facts.txt. In short:"
-  log "  kernel $(uname -r), cgroup $(stat -fc %T /sys/fs/cgroup 2>/dev/null), in a container: $([[ -f /.dockerenv || -n "${KUBERNETES_SERVICE_HOST:-}" ]] && echo yes || echo "no sign of one")"
+  log "  kernel $(uname -r), cgroup $(stat -fc %T /sys/fs/cgroup 2>/dev/null), in a container: $([[ -f /.dockerenv || "${IN_KUBERNETES_POD}" == yes ]] && echo yes || echo "no sign of one")"
   log "  root through sudo has CapEff ${cap:-unknown}:${capabilities:- unknown}"
   log "  /dev is a $(awk '$2 == "/dev" {print $3; exit}' /proc/mounts) with $(find /dev -maxdepth 1 -name 'loop[0-9]*' | wc -l) loop nodes, the kernel has $(find /sys/block -maxdepth 1 -name 'loop*' | wc -l) loop devices, $(losetup --list --noheadings 2>/dev/null | wc -l) attached"
   log "  Docker $(docker info --format '{{.ServerVersion}}, storage {{.Driver}}, cgroup driver {{.CgroupDriver}}, runtime {{.DefaultRuntime}}, root {{.DockerRootDir}}' 2>/dev/null)"
@@ -1273,6 +1284,9 @@ step_scenario_1() {
   nv create cluster -f cli/examples/podvm-cluster.yaml
   wait_for "the cluster has the status Provisioned" 10 cluster_has_status Provisioned
   nv get kubeconfig "${CLUSTER}" --output-file "${CLUSTER_KUBECONFIG}" >/dev/null
+  # The context names its namespace, as the context of the kind cluster does:
+  # a kubectl with no -n then takes default wherever it runs.
+  kc config set-context --current --namespace=default >/dev/null
   wait_for "three control plane nodes and one worker are Ready" 10 cluster_nodes_ready 3 1
   address="$(kh -n "${POD_NAMESPACE}" get service "${CLUSTER}-control-plane" -o jsonpath='{.status.loadBalancer.ingress[0].ip}')"
   [[ "${address}" == "${CLUSTER_ENDPOINT}" ]] ||

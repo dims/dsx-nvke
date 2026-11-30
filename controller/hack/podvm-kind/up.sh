@@ -207,6 +207,7 @@ step_cluster() {
   local image config="${STATE_DIR}/kind.yaml"
   log "kind cluster ${KIND_CLUSTER_NAME}"
   if kind get clusters 2>/dev/null | grep -Fxq "${KIND_CLUSTER_NAME}"; then
+    context_namespace
     return 0
   fi
   # kind pulls the node image one time and does not try again.
@@ -215,6 +216,15 @@ step_cluster() {
   mkdir -p "${STATE_DIR}"
   kind_config_for_mirror "${HERE}/kind.yaml" "${config}"
   kind create cluster --name "${KIND_CLUSTER_NAME}" --config "${config}"
+  context_namespace
+}
+
+# kind makes a context with no namespace, and kubectl then takes default. Not
+# so in a pod, as a CI runner can be one: there kubectl takes the namespace of
+# the service account of that pod, which this cluster does not have. So the
+# context names default, and a kubectl with no -n means the same everywhere.
+context_namespace() {
+  kubectl config set-context "kind-${KIND_CLUSTER_NAME}" --namespace=default >/dev/null
 }
 
 # With a Docker Hub mirror, containerd of a kind node pulls the images of
