@@ -13,6 +13,22 @@ The [decision record](../docs/adrs/20261127-control-plane-nodes-as-kata-pods.md)
 of this design has the decision, its consequences and the options that were
 considered.
 
+## Status
+
+This provider is an experiment. It is not a supported way to host a control
+plane.
+
+It is proven with one kind of host cluster: a kind cluster on one machine,
+which [controller/hack/podvm-kind](../controller/hack/podvm-kind/README.md)
+brings up. The flows of that page ran on amd64 and on arm64. One CI lane,
+[`PodVM E2E`](../.github/workflows/podvm-e2e.yml), runs them on amd64, on one
+runner. The lane is advisory, so no merge waits for it. No test ran on a
+site.
+
+[What is not covered](#what-is-not-covered) has what no run shows.
+[What a supported preview needs](#what-a-supported-preview-needs) has the
+open work.
+
 ## Layout
 
 | Path | Content |
@@ -1543,6 +1559,33 @@ cluster, but for the last row, which is from the code.
 
 [The README of the node image](node-image/README.md) has the causes on the
 Kata side and the settings of the handler and of the RuntimeClass.
+
+## What a supported preview needs
+
+This is the open work between the provider as it is and a preview with
+support. The list has no order.
+
+- **Recovery and data safety.** A way to fence the guest of a machine whose
+  host node does not answer. A restore, and a move, of the management objects
+  that keeps the address and the record of each machine. A way to see a
+  volume that was wiped or replaced behind its claim.
+- **Identity.** A new identity for a node that was away for longer than its
+  join token lives. Rights of the provider that are held to the namespaces
+  that it works in.
+- **Availability.** A signal for two control plane nodes of a cluster on one
+  host node, and a way back. Tests of a lost host node, of a lost zone and of
+  a lost volume.
+- **Storage.** The sync time of etcd on the storage of a site, under the
+  churn of many clusters.
+- **Artifacts.** One list of the versions that belong together, in place of
+  the pins of [What must match](#what-must-match). An owner for the guest
+  kernel and for the node image.
+- **Operations.** A condition for each of four states: the infrastructure is
+  made, the node agent is reachable, the Node is ready, the API server
+  serves. Events, and metrics of the provider.
+- **Isolation and scale.** Many clusters over many namespaces. Policy tests
+  on both networks of a pod. The queue of the one worker when the API servers
+  of new clusters do not answer.
 
 ## Regenerating
 
