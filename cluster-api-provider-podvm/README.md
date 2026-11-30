@@ -501,6 +501,14 @@ The machine controller does not overwrite a different provider ID. It reports
 that conflict in the `Ready` condition. It waits and tries again when the
 kubeconfig Secret or the Node does not exist yet.
 
+With `nvkeOIDCAuth` in the NVKE controller, that kubeconfig has no client
+certificate. Its user is the SPIRE exec-auth plugin, so the manager needs the
+plugin, the SPIFFE workload API, a SPIRE identity, and a role for that identity
+in the new cluster. The image of the provider has none of them: they come with
+the deployment, and [Pod VM](../docs/site-bootstrap/infrastructure-providers.md#pod-vm)
+of the infrastructure providers page says how. Without them the manager has
+no credentials for the new cluster, and no Node gets its provider ID.
+
 An API server that does not answer is a wait too, not an error. This is the
 state of a cluster before its first node is initialized and after the NVKE
 controller reset its control plane nodes for a delete. The machine stays ready,
@@ -1025,12 +1033,13 @@ waits each host node ran one.
 The chart values that the NVKE controller needs for this provider are in
 [Pod VM](../docs/site-bootstrap/infrastructure-providers.md#pod-vm) of the
 infrastructure providers page: the `infra` provider, the rights for the three
-kinds, node attestation with a join token, and the reboot setting.
+kinds, node attestation with a join token, and the reboot setting. The same
+section says what the provider needs where the NVKE controller has OIDC on.
 
 ### What this provider needs from NVKE
 
 The provider builds and passes its tests with no other change. A cluster of
-the NVKE controller with this provider needs five behaviors that are not part
+the NVKE controller with this provider needs six behaviors that are not part
 of the provider. Each one is a change of the NVKE controller or of the node
 agent with its own review. In a build that does not have the change, the
 behavior is absent.
@@ -1042,6 +1051,7 @@ behavior is absent.
 | The NVKE controller moves a control plane node that waits with `FailureDomainUnavailable` to another failure domain, and keeps its Machine | An NVKE controller with the move of a pending control plane node, which reads this reason for a provider on the `infra` path | The node waits where it is |
 | A control plane node joins after the first control plane node of the cluster is replaced or starts again | A node agent with the fix that builds the config of the kubeadm step `upload-certs` on each control plane node | kubeadm takes the address of the default route, which is on the first interface of a pod. The certificate of the API server does not have that address, so the step fails, and no node joins |
 | A control plane node joins after etcd encryption was turned on for a cluster that exists | A node agent with the fix that leaves the `kubeadm-config` ConfigMap as it is when etcd encryption is turned on | The kubelet of the new node refuses the pod of the API server, and the node does not join |
+| The provider sets the provider ID of a Node in a cluster with OIDC | A chart of the NVKE controller with the role `nvke:podvm-manager` for the identity of the provider, which `capi.rbac.podvm` renders | The new cluster does not know the provider. The read of the Node is rejected, and no Node gets its provider ID |
 
 ## Install
 
