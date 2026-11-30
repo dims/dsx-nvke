@@ -147,7 +147,13 @@ jobs:
       # The simulator needs cgo for sqlite; without it the binary fails at the first query.
       CGO_ENABLED: "1"
       CAPNICO_SOURCE_DIR: ${{ github.workspace }}/.capnico/cluster-api-provider-nico
-      NKE_E2E_RUN_ID: github-podvm-${{ github.run_id }}-${{ github.run_attempt }}
+      # The leg is in the name of the run and of its two directories below.
+      # The legs of one run can get runners on one node, and each runner has
+      # its workspace at the same path. The loop devices of the volumes belong
+      # to the kernel of that node, and each carries the path of its file. With
+      # one path for two legs, each leg would see the devices of the other
+      # under the path of its own files.
+      NKE_E2E_RUN_ID: github-podvm-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.leg }}
       # The host image builds, the node image of kind and containerd of each
       # kind node pull their Docker Hub images through this mirror, as the
       # backend lanes do. See dockerhub_build_args in backend-e2e-lib.sh.
@@ -161,10 +167,10 @@ jobs:
       # variable has the name that the other lanes use.
       NKE_E2E_LABEL_FILTER: ${{ github.event.inputs.label-filter || matrix.label_filter }}
       NKE_E2E_FAIL_FAST: ${{ matrix.fail_fast }}
-      NKE_E2E_STATE_DIR: ${{ github.workspace }}/controller/.local/podvm-e2e/${{ github.run_id }}-${{ github.run_attempt }}
+      NKE_E2E_STATE_DIR: ${{ github.workspace }}/controller/.local/podvm-e2e/${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.leg }}
       # The Kata trees, the guest files and the files of the block volumes.
       # Never uploaded.
-      PODVM_E2E_WORK_DIR: ${{ github.workspace }}/controller/.local/podvm-e2e-work/${{ github.run_id }}-${{ github.run_attempt }}
+      PODVM_E2E_WORK_DIR: ${{ github.workspace }}/controller/.local/podvm-e2e-work/${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.leg }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
