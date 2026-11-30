@@ -601,10 +601,9 @@ the machine:
   need the proxy settings. This page does not set them.
 - **`kind load docker-image` fails in section 5.** `install-capnico.sh` uses
   `kind load` for the CAPNICo image, and section 3 says when that command
-  fails. The image `cluster-api-provider-nico:local` is then built and not
-  loaded. Load it with the loop of section 3, with that image name. Then run
-  the `install-capnico.sh` line of section 5 again with `KIND_BIN=true` in
-  front, so that the script skips its own load.
+  fails. The script then prints `kind load failed` and loads the image
+  `cluster-api-provider-nico:local` into each kind node by itself, in the way
+  of the loop of section 3. No step by hand is necessary.
 - **The subnet `172.28.0.0/16` is in use.** `up.sh network` then fails. The
   subnet is a constant of `up.sh`, of `metallb.yaml` and of the example
   request.
