@@ -81,6 +81,14 @@ const (
 	// namespace or a quota. The message carries the answer of the API server.
 	CreateRejectedReason = "CreateRejected"
 
+	// CRDOutdatedReason means the API server of the host cluster did not
+	// keep status.volumeClaims of the machine. The PodVMMachine CRD of the
+	// cluster is older than the provider and does not have the field, so the
+	// API server drops it and reports no error. The provider makes no pod
+	// for a machine with no record of its volume claims. The way out is to
+	// apply the manifests of the provider again.
+	CRDOutdatedReason = "CRDOutdated"
+
 	// VolumeClaimLostReason means a volume claim of a machine whose claims
 	// can hold the state of a node is lost: the claim is gone, is being
 	// deleted, lost its volume, or is not the claim that the provider

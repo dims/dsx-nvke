@@ -590,3 +590,98 @@ func TestMachineReconcilerMovesAWaitingMachineThatHasTheRecord(t *testing.T) {
 	require.Equal(t, record, up.Status.VolumeClaims)
 	require.Equal(t, claims, claimUIDs(t, k8sClient))
 }
+
+// recordDroppingClient plays an API server whose PodVMMachine CRD is older
+// than the provider and does not have status.volumeClaims. Such a server takes
+// a status write of a machine, keeps each field but that one, and reports no
+// error.
+type recordDroppingClient struct {
+	client.Client
+}
+
+func (c *recordDroppingClient) Status() client.SubResourceWriter {
+	return &recordDroppingStatusWriter{SubResourceWriter: c.Client.Status()}
+}
+
+type recordDroppingStatusWriter struct {
+	client.SubResourceWriter
+}
+
+func (w *recordDroppingStatusWriter) Patch(ctx context.Context, obj client.Object, patch client.Patch, opts ...client.SubResourcePatchOption) error {
+	machine, isMachine := obj.(*infrav1.PodVMMachine)
+	if !isMachine {
+		return w.SubResourceWriter.Patch(ctx, obj, patch, opts...)
+	}
+	// The object of the caller still shows the record that it sent.
+	sent := machine.Status.VolumeClaims
+	machine.Status.VolumeClaims = nil
+	err := w.SubResourceWriter.Patch(ctx, machine, patch, opts...)
+	machine.Status.VolumeClaims = sent
+	return err
+}
+
+// crdOutdatedMessage is the message of the reason CRDOutdated.
+const crdOutdatedMessage = "The API server did not keep status.volumeClaims of this PodVMMachine: " +
+	"the PodVMMachine CRD of the host cluster does not have the field. " +
+	"The provider makes no pod for a machine with no record of its volume claims. " +
+	"Apply the manifests of the provider again"
+
+// An API server with an older PodVMMachine CRD accepts the write of the record
+// and drops it, with no error. A pod would then run with no record, and a
+// claim of it that is gone would be made again, empty. So the provider reads
+// the record back, makes no pod when it is not there, and names the cause.
+func TestMachineReconcilerMakesNoPodWhenTheAPIServerDoesNotKeepTheRecord(t *testing.T) {
+	k8sClient := newFakeClient(t, machineObjects(newInfraMachine(testMachineName))...)
+	reconciler := NewMachineReconciler(&recordDroppingClient{Client: k8sClient}, k8sClient, slog.New(slog.DiscardHandler))
+
+	// The state stays until the CRD is put right, so each run finds the same.
+	for range 2 {
+		result := reconcileMachine(t, reconciler, testMachineName)
+		require.Equal(t, ctrl.Result{RequeueAfter: retryAfter}, result)
+
+		machine := getInfraMachine(t, k8sClient, testMachineName)
+		condition := readyCondition(t, machine)
+		require.Equal(t, metav1.ConditionFalse, condition.Status)
+		require.Equal(t, infrav1.CRDOutdatedReason, condition.Reason)
+		require.Equal(t, crdOutdatedMessage, condition.Message)
+		require.Nil(t, machine.Status.VolumeClaims)
+		requireGone(t, k8sClient, &corev1.Pod{}, testMachineName)
+	}
+	claims := claimUIDs(t, k8sClient)
+	require.Len(t, claims, 2)
+
+	// The manifests of the provider are applied again, so the API server
+	// keeps the field. The next run records the claims that exist and makes
+	// the pod.
+	reconciler.client = k8sClient
+	require.Equal(t, ctrl.Result{}, reconcileMachine(t, reconciler, testMachineName))
+
+	machine := getInfraMachine(t, k8sClient, testMachineName)
+	requireReadyCondition(t, machine.Status.Conditions, metav1.ConditionFalse, infrav1.WaitingForPodReason)
+	require.Equal(t, claimRecord(t, k8sClient), machine.Status.VolumeClaims)
+	require.Equal(t, claims, claimUIDs(t, k8sClient))
+	require.Equal(t, testMachineName, getPod(t, k8sClient, testMachineName).Name)
+}
+
+// A machine that has a pod and no record gets the record in each run. With an
+// older PodVMMachine CRD that write is dropped too. The pod of the machine
+// exists, so the run goes on: the report is the one of the pod, and the log
+// has a warning that names the cause.
+func TestMachineReconcilerReportsThePodOfAMachineWhoseRecordIsNotKept(t *testing.T) {
+	reconciler, k8sClient := newMachineReconcilerForTest(t, machineObjects(newInfraMachine(testMachineName))...)
+	reconcileUntilNodeAgentAnswers(t, reconciler, k8sClient, testMachineName)
+	forgetClaimRecord(t, k8sClient)
+	markKept(t, k8sClient, &corev1.Pod{}, testMachineName)
+
+	logs := &recordingHandler{}
+	reconciler.client = &recordDroppingClient{Client: k8sClient}
+	reconciler.logger = slog.New(logs)
+
+	reconcileMachine(t, reconciler, testMachineName)
+
+	machine := getInfraMachine(t, k8sClient, testMachineName)
+	requireReadyCondition(t, machine.Status.Conditions, metav1.ConditionTrue, infrav1.PodRunningReason)
+	require.Nil(t, machine.Status.VolumeClaims)
+	requireKept(t, k8sClient, &corev1.Pod{}, testMachineName)
+	require.Equal(t, 1, logs.count(slog.LevelWarn, "Machine has a pod and no record of its volume claims"))
+}

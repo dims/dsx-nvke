@@ -617,6 +617,7 @@ The `Ready` condition of a `PodVMMachine` has one of these reasons:
 | `NoAddressAvailable` | False | Each address of the range of the cluster is in use |
 | `ResourceConflict` | False | An object with the name that the provider needs exists in the pod namespace and belongs to something else. The provider does not change it and does not delete it |
 | `CreateRejected` | False | The API server of the host cluster rejected the pod, a volume claim or the copy of the bootstrap Secret. See [When a machine is ready](#when-a-machine-is-ready) |
+| `CRDOutdated` | False | The API server did not keep `status.volumeClaims`, because the `PodVMMachine` CRD of the host cluster is older than the provider. The provider makes no pod for such a machine. See [Render and apply the manifests](#render-and-apply-the-manifests) |
 | `VolumeClaimLost` | False | A volume claim of a machine whose claims can hold state is gone, is being deleted, lost its volume, or is not the claim of the record. The provider makes no empty claim and no pod. See [A lost volume claim](#a-lost-volume-claim) |
 | `WaitingForPod` | False | The pod is not made yet, the pod does not run yet, or the provider deletes the pod and a new pod follows |
 | `FailureDomainUnavailable` | False | The scheduler cannot place the pod, and the pod has the node rule of a failure domain. See [A pod with no place](#a-pod-with-no-place) |
@@ -1356,6 +1357,12 @@ The manifests hold the three CRDs, the RBAC and the Deployment
 `podvm-controller-manager`, in the namespace `podvm-system`.
 `out/infrastructure-components.yaml` and `out/metadata.yaml` are also the
 artifacts for a clusterctl provider repository.
+
+Apply the manifests again with each new version of the provider, and not
+only the image. An API server drops a status field that its CRD does not
+have, and it reports no error. So the provider reads `status.volumeClaims`
+back after it wrote it. With an older `PodVMMachine` CRD a new machine has
+the reason `CRDOutdated` and gets no pod, until the manifests are applied.
 
 `kubectl apply -k cluster-api-provider-podvm/config/default` installs the same
 objects with the placeholder image
