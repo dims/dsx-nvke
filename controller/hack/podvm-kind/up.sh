@@ -143,6 +143,7 @@ open_module_device() {
   case "$1" in
     vhost_net) node=/dev/vhost-net ;;
     vhost_vsock) node=/dev/vhost-vsock ;;
+    tun) node=/dev/net/tun ;;
     *) return 0 ;;
   esac
   [[ -c "${node}" ]] || return 0
@@ -185,6 +186,12 @@ step_host() {
   [[ -e /dev/kvm ]] || die "no /dev/kvm: Kata needs KVM, and in a virtual machine nested virtualization"
   log "kernel modules vhost_vsock and vhost_net, and the inotify limit"
   load_modules vhost_vsock vhost_net
+  # Cloud Hypervisor opens /dev/net/tun for the network of a guest. Where tun
+  # is a module, the kernel loads it by itself at that open, with the module
+  # files of the machine. This loads it before, where files for it are at
+  # hand, and does not stop the step where they are not: a kernel can have tun
+  # built in and no list of its built-in modules in reach of this script.
+  (load_modules tun) || log "tun is not loaded: it must be built into the kernel, or the kernel must load it by itself for the first guest"
   if [[ "$(sysctl -n fs.inotify.max_user_instances)" -lt 8192 ]]; then
     as_root sysctl -q -w fs.inotify.max_user_instances=8192
   fi
