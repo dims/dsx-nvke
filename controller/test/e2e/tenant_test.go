@@ -583,6 +583,20 @@ var _ = DescribeTableSubtree("NVKE with backend", withNicoVMSReleaseEntries(
 			controlPlaneControllerDelete: true,
 		},
 	}),
+	// A cluster of the podvm backend that is born with etcd encryption, as
+	// the entries of that name of CAPD and nico-containers are: the checks of
+	// encryption at rest, and the rotation of the key while the API servers
+	// go on with no restart.
+	Entry("podvm with etcd encryption", Ordered, ContinueOnFailure, Label("podvm", "podvm-encryption"), testSpec{
+		buildSpec: podvmSpec,
+		shape: clusterShape{
+			controlPlaneConfig: &nvke.ControlPlaneConfigSpec{DesiredCount: 3},
+			workerPools:        []nvke.NodePoolSpec{{DesiredNodeCount: 1}},
+			etcdEncrypted:      true,
+		},
+		options:  nvke.Options{Provision: 15 * time.Minute, Delete: 10 * time.Minute, Poll: 5 * time.Second},
+		validate: validations{etcdEncryption: true},
+	}),
 	// The only entry that runs on hardware, and so the only one needing
 	// -e2e.environment. Opt-in via the "nico-forge" label, and that label
 	// alone: everything above runs against a simulator on the runner, while
