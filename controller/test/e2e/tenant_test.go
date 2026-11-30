@@ -598,7 +598,7 @@ var _ = DescribeTableSubtree("NVKE with backend", withNicoVMSReleaseEntries(
 		validate: validations{
 			etcdEncryption: true,
 			// What no other entry checks, and what only this backend has.
-			podTrafficAfterCreate: true,
+			podTrafficAfterCreate: true, podvmPlacement: true,
 		},
 	}),
 	// The only entry that runs on hardware, and so the only one needing
@@ -808,6 +808,9 @@ func tenantSubtree(resolve managementResolver) func(spec testSpec) {
 			validateNodeReadinessPostCreate(&test)
 			if spec.validate.podTrafficAfterCreate {
 				validatePodTrafficPostCreate(&test)
+			}
+			if spec.validate.podvmPlacement {
+				validatePodVMPlacementPostCreate(&test)
 			}
 			if spec.validate.cisBenchmark {
 				validateCISBenchmark(&test, "after creation")
@@ -1229,6 +1232,10 @@ type validations struct {
 	// podTrafficAfterCreate checks pod and Service traffic between the nodes
 	// right after the cluster is ready, before a spec changes a node.
 	podTrafficAfterCreate bool
+	// podvmPlacement checks, on the management cluster, the Service of the
+	// control plane endpoint and the spread of the control plane pods of a
+	// cluster of the podvm backend.
+	podvmPlacement bool
 }
 
 // managementCluster is the cluster the controller runs on, which a tenant test reaches

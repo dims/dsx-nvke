@@ -121,6 +121,7 @@ class DecideTest(unittest.TestCase):
             ("kubeadm-bringup-e2e.yml", ["controller/test/kubeadm/scripts/setup-ci-host.sh"], ["controller/internal/server/server.go"]),
             ("podvm-e2e.yml", ["controller/hack/podvm-kind/up.sh"], ["controller/hack/podvm-kind/README.md", "cluster-api-provider-podvm/cmd/manager/main.go"]),
             ("podvm-e2e.yml", ["controller/test/e2e/internal/nvke/podvm_request.go"], ["controller/test/e2e/tenant_test.go", "controller/test/e2e/internal/nvke/request.go"]),
+            ("podvm-e2e.yml", ["controller/test/e2e/podvm_placement_test.go"], ["controller/test/e2e/reboot_test.go", "controller/test/e2e/pod_cidr_test.go"]),
         ]
         for lane, run, skip in cases:
             with self.subTest(lane=lane):
