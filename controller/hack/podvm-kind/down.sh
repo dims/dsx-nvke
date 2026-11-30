@@ -6,12 +6,15 @@
 # their files, and the Docker network of the node network. Delete each tenant
 # cluster through the NVKE API first: that is the way a worker container of the
 # simulator goes. After a run that failed, or with a simulator that is gone,
-# worker containers can still be there, and this script removes them.
+# worker containers can still be there, and this script removes them. A
+# control plane pod that still runs is gone with the kind cluster, and
+# detach-loop.sh then frees its volumes from the loop devices of the kubelet.
 #
 # The kernel modules and the inotify limit of the step host stay.
 
 set -euo pipefail
 
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 KIND_CLUSTER_NAME="${KIND_CLUSTER_NAME:-podvm}"
 STATE_DIR="${PODVM_KIND_STATE_DIR:-${XDG_STATE_HOME:-${HOME}/.local/state}/podvm-kind}"
 NODE_NETWORK=podvm-nodenet
@@ -29,14 +32,17 @@ rm -f "${pid_file}"
 log "deleting the kind cluster ${KIND_CLUSTER_NAME}"
 kind delete cluster --name "${KIND_CLUSTER_NAME}"
 
+# By the path of the file as the kernel has it, and not by the files that are
+# there: a loop device stays on a file that is deleted, and the kernel still
+# names its path.
 log "detaching the loop devices of ${STATE_DIR}/disks"
-for file in "${STATE_DIR}"/disks/*.img; do
-  [[ -e "${file}" ]] || continue
-  for dev in $(as_root losetup --noheadings --output NAME --associated "${file}"); do
-    as_root losetup --detach "${dev}"
-  done
-  rm -f "${file}"
-done
+disks="$(realpath -m "${STATE_DIR}/disks")"
+devices="$(losetup --list --noheadings --output NAME,BACK-FILE | awk -v dir="${disks}/" 'index($2, dir) == 1 {print $1}')"
+if [[ -n "${devices}" ]]; then
+  # shellcheck disable=SC2086  # one argument for each device
+  as_root "${HERE}/detach-loop.sh" ${devices}
+fi
+rm -f "${STATE_DIR}"/disks/*.img
 
 # A worker of the simulator is a container on the node network, and Docker
 # does not remove a network that a container is on. The label is the one that
