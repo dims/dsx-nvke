@@ -42,6 +42,9 @@
 #                             For a filter that selects more than one cluster
 #   NKE_E2E_REQUIRE_AUTHN     "false" lets an authentication spec skip where it finds no
 #                             authentication on the NVKE controller (default: true, it fails)
+#   PODVM_E2E_UPGRADE_VERSION a Kubernetes version, as 1.37.0. The run then also builds the node
+#                             image of that version and loads it into the kind nodes, for a
+#                             spec that upgrades a cluster to it (default: none)
 #   CAPNICO_SOURCE_DIR        a writable copy of the CAPNICo module (default: a copy of the Go module)
 #   GITHUB_TOKEN              for clusterctl, which reads provider manifests through the GitHub API.
 #                             No other program of the run gets it
@@ -53,7 +56,7 @@
 #   13 guest-image         18 kata-check         23 api-access          28 scenario-8-delete
 #   14 kata-deploy-image   19 image-load         24 scenario-1          29 scenario-8-reboot
 #   15 base-image          20 cluster-api        25 scenario-2          30 scenario-10
-#   32 suite-build         33 suite                                     31 teardown
+#   32 suite-build         33 suite              34 upgrade-image       31 teardown
 #
 # No shell trace anywhere: a trace writes the token of the API into the log.
 
@@ -94,6 +97,8 @@ FAIL_FAST="${NKE_E2E_FAIL_FAST:-false}"
 # that finds none must fail and not skip, as in ci/nico-vms-e2e.sh: a skip
 # would hide that the deploy path lost it. The specs read the variable.
 export NKE_E2E_REQUIRE_AUTHN="${NKE_E2E_REQUIRE_AUTHN:-true}"
+# The Kubernetes version of a second node image, for an upgrade.
+UPGRADE_VERSION="${PODVM_E2E_UPGRADE_VERSION:-}"
 export KIND_CLUSTER_NAME="${KIND_CLUSTER_NAME:-podvm}"
 # up.sh and down.sh read these three.
 export PODVM_KIND_STATE_DIR="${WORK_DIR}/podvm-kind"
@@ -166,7 +171,7 @@ declare -A STEP_CODES=(
   [images]=16 [host-cluster]=17 [kata-check]=18 [image-load]=19 [cluster-api]=20
   [capnico-sim]=21 [management-plane]=22 [api-access]=23 [scenario-1]=24 [scenario-2]=25
   [scenario-3]=26 [scenario-8-add]=27 [scenario-8-delete]=28 [scenario-8-reboot]=29
-  [scenario-10]=30 [teardown]=31 [suite-build]=32 [suite]=33
+  [scenario-10]=30 [teardown]=31 [suite-build]=32 [suite]=33 [upgrade-image]=34
 )
 CURRENT_STEP=""
 STEP_DEADLINE=0
@@ -1021,6 +1026,8 @@ step_machine_check() {
   elif [[ "${SCENARIOS}" == none ]]; then
     fail "PODVM_E2E_SCENARIOS is none and PODVM_E2E_SUITE is false: the run would test nothing"
   fi
+  [[ -z "${UPGRADE_VERSION}" || "${UPGRADE_VERSION}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] ||
+    fail "PODVM_E2E_UPGRADE_VERSION is '${UPGRADE_VERSION}': it takes a Kubernetes version with no letter v, as 1.37.0"
   docker info >/dev/null 2>&1 || fail "cannot reach the Docker daemon"
   [[ "$(id -u)" -eq 0 ]] || sudo -n true 2>/dev/null ||
     fail "sudo with no password is required: up.sh calls modprobe, sysctl and losetup"
@@ -1341,19 +1348,62 @@ step_kata_check() {
   log "Kata: a pod on the runtime class kata-podvm runs the guest kernel ${kernel}"
 }
 
-# README.md, section 3: the loop that works with both image stores of Docker.
+# load_image IMAGE: the loop of README.md, section 3, for one image. It works
+# with both image stores of Docker.
+load_image() {
+  local image="$1" node
+  for node in $(kind get nodes --name "${KIND_CLUSTER_NAME}"); do
+    # shellcheck disable=SC2016  # the inner shell expands its own arguments
+    limited bash -c 'set -o pipefail; docker save --platform "$1" "$2" | docker exec -i "$3" ctr -n k8s.io images import --digests - >/dev/null' \
+      _ "linux/${HOST_ARCH}" "${image}" "${node}" || fail "loading ${image} into ${node} failed"
+  done
+  log "loaded ${image}"
+}
+
+# README.md, section 3.
 step_image_load() {
-  local image node count
+  local image count
   for image in "${NODE_IMAGE}" "${CONTROLLER_IMAGE}" "${PROVIDER_IMAGE}" "${PROFILES_IMAGE}"; do
-    for node in $(kind get nodes --name "${KIND_CLUSTER_NAME}"); do
-      # shellcheck disable=SC2016  # the inner shell expands its own arguments
-      limited bash -c 'set -o pipefail; docker save --platform "$1" "$2" | docker exec -i "$3" ctr -n k8s.io images import --digests - >/dev/null' \
-        _ "linux/${HOST_ARCH}" "${image}" "${node}" || fail "loading ${image} into ${node} failed"
-    done
-    log "loaded ${image}"
+    load_image "${image}"
   done
   count="$(docker exec "${KIND_CLUSTER_NAME}-worker" crictl images | grep -c -E 'podvm-node|nvke-controller|cluster-api-provider-podvm|cwe-profiles' || true)"
   [[ "${count}" -eq 4 ]] || fail "${KIND_CLUSTER_NAME}-worker has ${count} of the four images"
+}
+
+# The node image README, "A second Kubernetes version", and scenario 7 of
+# SCENARIOS.md up to its load: a base image from kindest/node of that version,
+# the node image on it, and the node image in each kind node. The files of
+# prepare-capd-bundles.sh are those of the step base-image. The image names
+# are those of the two pages, and the specs of controller/test/e2e name the
+# node image in the same way, in PodVMNodeImage of internal/nvke. The upgrade
+# itself is a spec there, so this step does no part of scenario 7 after the
+# load.
+step_upgrade_image() {
+  local bundles="${WORK_DIR}/podvm-bundles" kubelet free
+  local base="cwe-capd-kindest-node:v${UPGRADE_VERSION}" image="podvm-node:v${UPGRADE_VERSION}"
+  (cd "${CONTROLLER_ROOT}" && run_logged upgrade-image-build.log env \
+    CAPD_KINDEST_NODE_TAG="v${UPGRADE_VERSION}" \
+    CAPD_KINDEST_NODE_IMAGE="${base}" \
+    CAPD_SPIRE_ATTESTATION_METHOD=joinToken \
+    CAPD_NODE_AGENT_LOCAL_BUILD=true \
+    SPIRE_AGENT_BUNDLE_PATH="${bundles}/spire-agent.tgz" \
+    CAPD_CNI_CHARTS_DEB_PATH="${bundles}/nvke-cni-ovn-charts-2.4.2_2.4.2_${HOST_ARCH}.deb" \
+    CAPD_CNI_IMAGES_DEB_PATH="${bundles}/nvke-cni-ovn-images-2.4.2_2.4.2_${HOST_ARCH}.deb" \
+    CAPD_HELM_DEB_PATH="${bundles}/nke-e2e-helm.deb" \
+    bash hack/capd-kindest-node/build-image.sh)
+  run_logged upgrade-image-build.log env BASE_IMAGE="${base}" IMAGE="${image}" \
+    cluster-api-provider-podvm/node-image/build-image.sh
+  # Not on the pages. A tag of kindest/node that carries another version
+  # would show late, as an upgrade that does not end.
+  kubelet="$(limited docker run --rm --entrypoint kubelet "${image}" --version 2>&1 | tail -n 1)"
+  [[ "${kubelet}" == "Kubernetes v${UPGRADE_VERSION}" ]] ||
+    fail "the kubelet of ${image} reports '${kubelet}' and not Kubernetes v${UPGRADE_VERSION}"
+  load_image "${image}"
+  docker exec "${KIND_CLUSTER_NAME}-worker" crictl images | grep -E 'podvm-node' | grep -q -F "v${UPGRADE_VERSION}" ||
+    fail "${KIND_CLUSTER_NAME}-worker does not have ${image}"
+  # A second node image takes 14 to 16 G in the four kind nodes.
+  free="$(docker exec "${KIND_CLUSTER_NAME}-worker" df -BG --output=avail /var | tail -n 1 | tr -d ' ')"
+  log "the node image of Kubernetes ${UPGRADE_VERSION} is in each kind node; ${free} of disk free in ${KIND_CLUSTER_NAME}-worker"
 }
 
 # README.md, section 4.
@@ -1841,7 +1891,7 @@ mkdir -p "${STATE_DIR}" "${WORK_DIR}" "${PRIVATE_DIR}"
 chmod 700 "${PRIVATE_DIR}"
 rm -f "${DIAGNOSTICS_MARKER}" "${STATE_DIR}/step-times.tsv" "${STATE_DIR}/failure.txt"
 RUN_DEADLINE=$((SECONDS + RUN_LIMIT_MINUTES * 60))
-log "run ${RUN_ID}: scenarios ${SCENARIOS}, specs $([[ "${SUITE}" == true ]] && echo "'${LABEL_FILTER}'" || echo none), limit ${RUN_LIMIT_MINUTES} min, diagnostics in ${STATE_DIR}, work files in ${WORK_DIR}"
+log "run ${RUN_ID}: scenarios ${SCENARIOS}, specs $([[ "${SUITE}" == true ]] && echo "'${LABEL_FILTER}'" || echo none)${UPGRADE_VERSION:+, a node image of Kubernetes ${UPGRADE_VERSION}}, limit ${RUN_LIMIT_MINUTES} min, diagnostics in ${STATE_DIR}, work files in ${WORK_DIR}"
 start_state_monitor
 
 # The limits are those of the plan of the lane, section 3: about four times
@@ -1861,6 +1911,12 @@ run_step images 8 step_images
 run_step host-cluster 12 step_host_cluster
 run_step kata-check 3 step_kata_check
 run_step image-load 10 step_image_load
+if [[ -n "${UPGRADE_VERSION}" ]]; then
+  # Two image builds and one load, which took 208 s and 433 s in the two
+  # runs of the scenarios page. A runner has no build cache, so the limit is
+  # wide.
+  run_step upgrade-image 15 step_upgrade_image
+fi
 run_step cluster-api 5 step_cluster_api
 run_step capnico-sim 6 step_capnico_sim
 run_step management-plane 8 step_management_plane
