@@ -17,8 +17,13 @@
 # schedule. Mirror-branch pushes are the PR trigger; self-hosted runners get
 # no pull_request events.
 #
-# One leg, amd64, on the KVM scale set of NICo VMs E2E, which this workflow
-# follows step by step. It has no push to main yet. That and the wider paths
+# Two legs, both amd64, on the KVM scale set of NICo VMs E2E, which this
+# workflow follows step by step. A leg is one run of the script on a runner of
+# its own: it builds the host cluster and then runs its part of the lane, so
+# that no leg takes much longer than the one job did. The matrix of the job
+# names the part of each leg.
+#
+# It has no push to main yet. That and the wider paths
 # come when the nightly runs are green: cluster-api-provider-podvm/**,
 # controller/deploy/podvm-e2e/**, controller/hack/ci/deploy-stack.sh,
 # controller/hack/nico-provider/** and controller/nico-sim/internal/container/**,
@@ -67,16 +72,18 @@ on:
         description: >-
           The scenarios of controller/hack/podvm-kind/SCENARIOS.md to run, out
           of "1 2 3 8 10". Empty runs what the schedule runs, which is all
-          five. Scenario 1 makes the cluster, so each list has it, and
-          scenario 10 deletes it before the specs start. "none" runs the
-          specs alone.
+          five in the leg "scenarios" and none in each other leg. Scenario 1
+          makes the cluster, so each list has it, and scenario 10 deletes it
+          before the specs start. "none" runs the specs alone. A value goes
+          to each leg.
         required: false
         default: ''
         type: string
       label-filter:
         description: >-
           Ginkgo label filter for the specs of controller/test/e2e. Empty runs
-          what the schedule runs, 'podvm-happy-path || health'.
+          what the schedule runs, the filter of each leg in the matrix of the
+          job. A value goes to each leg.
         required: false
         default: ''
         type: string
@@ -102,13 +109,34 @@ jobs:
       pull-requests: read
 
   podvm-e2e:
-    name: podvm-e2e (amd64, KVM)
+    name: podvm-e2e (${{ matrix.leg }}, amd64, KVM)
     # The ARC KVM scale set of the RelEng EKS fleet, bare metal with /dev/kvm,
     # where the amd64 leg of NICo VMs E2E runs. Kata starts its guests in the
     # kind nodes, which are privileged containers of the Docker daemon there.
     runs-on: arc-amd64-kvm
     needs: changes
     if: github.repository_id == '1323115536' && needs.changes.outputs.run_e2e == 'true'
+    strategy:
+      # A leg that fails must not hide the result of another leg.
+      fail-fast: false
+      matrix:
+        include:
+          # The scenarios of controller/hack/podvm-kind, and then the "podvm"
+          # entry of controller/test/e2e: one cluster with the checks of the
+          # "nico-vms" happy path. An empty list of scenarios is all five.
+          - leg: scenarios
+            scenarios: ''
+            label_filter: 'podvm-happy-path || health'
+            fail_fast: 'false'
+          # Specs that need no scenario. The authentication specs make no
+          # cluster: they call the NVKE controller of the host cluster. No
+          # authn-spire, as in NICo E2E: the deploy path of this lane leaves
+          # out the client of that spec, see
+          # controller/deploy/podvm-e2e/nvke-deploy.yaml.
+          - leg: pools
+            scenarios: none
+            label_filter: '(authn && !authn-spire) || authn-permissive || health'
+            fail_fast: 'false'
     # The script stops itself after 75 minutes, which leaves time to keep the
     # diagnostics and to tear down.
     timeout-minutes: 90
@@ -123,14 +151,15 @@ jobs:
       # kind node pull their Docker Hub images through this mirror, as the
       # backend lanes do. See dockerhub_build_args in backend-e2e-lib.sh.
       NKE_E2E_DOCKERHUB_MIRROR: mirror.gcr.io
-      # Empty on a schedule or a push, which runs the five scenarios. Its
-      # default has to stay empty: Actions substitutes a non-empty default
-      # whenever the input is omitted.
-      PODVM_E2E_SCENARIOS: ${{ github.event.inputs.scenarios }}
-      # The specs of controller/test/e2e that run after the scenarios. Empty
-      # on a schedule or a push, which runs the "podvm" entry and the three
-      # health specs. The variable has the name that the other lanes use.
-      NKE_E2E_LABEL_FILTER: ${{ github.event.inputs.label-filter }}
+      # The three settings of a leg, from the matrix above. A dispatch input
+      # comes before the value of the leg, as in NICo VMs E2E. Its default
+      # has to stay empty: Actions substitutes a non-empty default whenever
+      # the input is omitted, and no leg would then get its own value.
+      PODVM_E2E_SCENARIOS: ${{ github.event.inputs.scenarios || matrix.scenarios }}
+      # The specs of controller/test/e2e that run after the scenarios. The
+      # variable has the name that the other lanes use.
+      NKE_E2E_LABEL_FILTER: ${{ github.event.inputs.label-filter || matrix.label_filter }}
+      NKE_E2E_FAIL_FAST: ${{ matrix.fail_fast }}
       NKE_E2E_STATE_DIR: ${{ github.workspace }}/controller/.local/podvm-e2e/${{ github.run_id }}-${{ github.run_attempt }}
       # The Kata trees, the guest files and the files of the block volumes.
       # Never uploaded.
@@ -313,8 +342,9 @@ jobs:
         continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          # The architecture belongs in the name, for the day a second leg uploads.
-          name: podvm-e2e-amd64-${{ github.run_id }}-${{ github.run_attempt }}
+          # The leg belongs in the name: each leg uploads. The architecture
+          # too, for the day a leg runs on arm64.
+          name: podvm-e2e-${{ matrix.leg }}-amd64-${{ github.run_id }}-${{ github.run_attempt }}
           # No kubeconfig and no token: the script keeps them in the work
           # directory, which is not uploaded.
           path: ${{ env.NKE_E2E_STATE_DIR }}/
