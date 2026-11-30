@@ -227,6 +227,11 @@ jobs:
           kind version
           kubectl version --client
           clusterctl version -o short
+          # The job is no login session. The guest image build of Kata reads
+          # the user, its home directory and the group docker of the runner.
+          id
+          echo "USER=${USER:-<unset>} LOGNAME=${LOGNAME:-<unset>} HOME=${HOME:-<unset>}"
+          getent group docker || true
           # What the lane needs from the kernel of this runner. A device that
           # is missing here can still be in a privileged container of the
           # Docker daemon, and the script looks there.
