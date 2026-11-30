@@ -205,6 +205,14 @@ The management plane then has to accept `infra` requests and reach the provider'
 | `nodeAgent.spireAttestationMethod` | `joinToken`, which needs `spiffe.enabled` `true`. A pod has no TPM. The method applies to every provider's new nodes |
 | `env` | `NODE_REBOOT_SOFT_REBOOT_ENABLED` with the value `"false"`. The in-guest reboot that the controller tries first gives a pod no new boot ID, and with the default the controller waits up to 30 minutes for one before it asks the provider for a new pod |
 
+With `nvkeOIDCAuth.enabled`, the kubeconfig Secret of a tenant cluster has no client certificate: its user is the SPIRE exec-auth plugin. The provider reads that Secret to set the provider ID on the Node of each of its Machines, so it then needs three things:
+
+- The plugin and the SPIFFE workload API in its Deployment. `controller/hack/apply-capi-spiffe-exec-auth.sh` patches the Deployment `podvm-controller-manager` together with those of the Cluster API controllers. Run it after SPIRE is installed, because the patch mounts the CSI driver of SPIRE.
+- A service identity. Add the namespace `podvm-system` to the namespaces of the ClusterSPIFFEID that gives the NVKE services their identity, in the values of the SPIRE chart. The pod of the provider then has `spiffe://<trustDomain>/nvke-service/podvm-controller-manager`.
+- A role in each tenant cluster. With `capi.rbac.podvm` the chart renders the ClusterRole `nvke:podvm-manager`, with `get` and `patch` on Nodes, and binds it to that identity. `spiffe.podvmManagerSubject` names another subject, and with `spiffe.jwtExchangeEndpoint` the binding is rendered only when it is set.
+
+Where a control plane node of the management cluster has a taint that the Cluster API controllers tolerate, the agent and the CSI driver of SPIRE need a toleration for it too. A pod with the patch that lands on a node with no driver waits for its volume and does not start.
+
 `controller/deploy/podvm-e2e` is a deploy path with these values, but for one. It sets `supportedInfraProviders` to `infra` alone and `controllers.nico.enabled` to `false`, because each worker pool of that path also comes through `infra`. It also sets `nvkeOIDCAuth.enabled` to `false`: the provider reads the kubeconfig Secret of a cluster, and with OIDC that kubeconfig needs the SPIRE exec-auth program, which the image of the provider does not have. [Kind host cluster for the pod VM provider](../../controller/hack/podvm-kind/README.md) brings up a host cluster on one machine and installs the path there.
 
 ## What This Page Does Not Cover
