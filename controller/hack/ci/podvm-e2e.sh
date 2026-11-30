@@ -107,6 +107,7 @@ SUITE_DIR="${STATE_DIR}/suite"
 SUITE_PID_FILE="${PRIVATE_DIR}/suite.pid"
 SIM_PID_FILE="${PODVM_KIND_STATE_DIR}/nico-sim/nico-sim.pid"
 PORT_FORWARD_PID_FILE="${PRIVATE_DIR}/port-forward.pid"
+STATE_MONITOR_PID_FILE="${PRIVATE_DIR}/state-monitor.pid"
 # The names of the pages: the example cluster, its address, the node network
 # and the label that the simulator gives each worker container.
 CLUSTER=podvm-example
@@ -417,12 +418,31 @@ start_state_monitor() {
     done
   ) >>"${STATE_DIR}/state-timeline.log" 2>&1 &
   STATE_MONITOR_PID=$!
+  echo "${STATE_MONITOR_PID}" >"${STATE_MONITOR_PID_FILE}"
 }
 
+# The loop is a child of this script. A signal that kills the script does not
+# reach it, and it then runs on with no end. So its ID is in a file too, and
+# the tear down of a run that was killed ends it from there.
 stop_state_monitor() {
-  [[ -n "${STATE_MONITOR_PID}" ]] || return 0
-  kill "${STATE_MONITOR_PID}" >/dev/null 2>&1 || true
-  wait "${STATE_MONITOR_PID}" >/dev/null 2>&1 || true
+  local pid="${STATE_MONITOR_PID}" children
+  if [[ -z "${pid}" && -s "${STATE_MONITOR_PID_FILE}" ]]; then
+    pid="$(cat "${STATE_MONITOR_PID_FILE}")"
+    # Only a shell of this script, and not this one: after a run that was
+    # killed the number can belong to another process.
+    if [[ "${pid}" == "$$" ]] || ! grep -qa "${0##*/}" "/proc/${pid}/cmdline" 2>/dev/null; then
+      pid=""
+    fi
+  fi
+  if [[ -n "${pid}" ]]; then
+    # The sleep of the loop, which would stay for half a minute.
+    children="$(cat "/proc/${pid}/task/${pid}/children" 2>/dev/null || true)"
+    kill "${pid}" >/dev/null 2>&1 || true
+    wait "${pid}" >/dev/null 2>&1 || true
+    # shellcheck disable=SC2086  # one argument for each process
+    [[ -z "${children}" ]] || kill ${children} >/dev/null 2>&1 || true
+  fi
+  rm -f "${STATE_MONITOR_PID_FILE}"
   STATE_MONITOR_PID=""
 }
 
@@ -776,6 +796,7 @@ run_loop_devices() {
 # them.
 teardown() {
   local sim_pid="" leftovers=() line devices _
+  stop_state_monitor
   stop_suite
   stop_port_forward
   # kind takes the context of the cluster out of the kubeconfig of the run.
