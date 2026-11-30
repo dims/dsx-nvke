@@ -104,6 +104,35 @@ func TestUnit_PodVMSpecHasNoVIPAndKeepsTheShape(t *testing.T) {
 	require.Equal(t, "1Gi", spec.Workers[1].SystemReservedMemory)
 }
 
+// TestUnit_PodVMControlPlaneReservationKeepsTheRequest holds what the entry
+// "podvm node pools" says. The memory check of the post ready specs wants one
+// reservation for each node, so the entry names the reservation of the control
+// plane. The request with that name is the request without it.
+func TestUnit_PodVMControlPlaneReservationKeepsTheRequest(t *testing.T) {
+	t.Setenv("NKE_E2E_BUNDLE_SERVER_URL", "")
+
+	spec := func(reserved string) nvke.ClusterSpec {
+		return podvmSpec(config.Config{}, "unit", clusterShape{
+			controlPlaneConfig: &nvke.ControlPlaneConfigSpec{DesiredCount: 3, SystemReservedMemory: reserved},
+			workerPools:        []nvke.NodePoolSpec{{DesiredNodeCount: 1}},
+		})
+	}
+	named, plain := spec(podvmSystemReservedMemory), spec("")
+
+	withName, err := nvke.BuildCreateRequest(named)
+	require.NoError(t, err)
+	without, err := nvke.BuildCreateRequest(plain)
+	require.NoError(t, err)
+	require.Equal(t, without, withName)
+
+	// 2Gi for Kubernetes and 512Mi for the system, on each node.
+	reservation, err := expectedNodeMemoryReservation(named)
+	require.NoError(t, err)
+	require.Equal(t, int64(2560)<<20, reservation.Value())
+	_, err = expectedNodeMemoryReservation(plain)
+	require.Error(t, err, "the check takes no cluster whose control plane names no reservation")
+}
+
 func TestUnit_PodVMMultiPodCIDRSpecHasTwoPodRanges(t *testing.T) {
 	t.Setenv("NKE_E2E_BUNDLE_SERVER_URL", "")
 
