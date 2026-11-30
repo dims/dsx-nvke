@@ -103,3 +103,25 @@ func TestUnit_PodVMSpecHasNoVIPAndKeepsTheShape(t *testing.T) {
 	require.Equal(t, "extra", spec.Workers[1].Name)
 	require.Equal(t, "1Gi", spec.Workers[1].SystemReservedMemory)
 }
+
+func TestUnit_PodVMMultiPodCIDRSpecHasTwoPodRanges(t *testing.T) {
+	t.Setenv("NKE_E2E_BUNDLE_SERVER_URL", "")
+
+	spec := podvmMultiPodCIDRSpec(config.Config{}, "unit", clusterShape{
+		controlPlaneConfig: &nvke.ControlPlaneConfigSpec{DesiredCount: 3},
+		workerPools:        []nvke.NodePoolSpec{{DesiredNodeCount: 1}},
+	})
+
+	require.Equal(t, nvke.BackendPodVM, spec.Backend)
+	require.Equal(t, "unit-mpc", spec.Name)
+	require.NotNil(t, spec.Network)
+	require.Equal(t, []string{"10.250.0.0/23", "10.252.0.0/22"}, spec.Network.ExpectedPodCIDRs)
+
+	// The request carries both ranges, and they replace the ranges of the
+	// skeleton, which are those of the example.
+	built, err := nvke.BuildCreateRequest(spec)
+	require.NoError(t, err)
+	require.NotNil(t, built.Network)
+	require.Equal(t, nicoVMSMultiPodCIDR, built.Network.PodCIDR)
+	require.Equal(t, nicoVMSMultiPodServiceCIDR, built.Network.ServiceCIDR)
+}
