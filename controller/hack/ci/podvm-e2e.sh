@@ -145,10 +145,18 @@ case "${LEG}" in
     LEG_GINKGO_TIMEOUT=45m
     LEG_UPGRADE_VERSION=1.37.0
     ;;
-  # The entries that start with one control plane node. The "podvm via
-  # nvkectl" entry makes its cluster and a worker pool through nvkectl.
+  # Two entries that start with one control plane node. The "podvm via
+  # nvkectl" entry makes its cluster and a worker pool through nvkectl. The
+  # "podvm control-plane controller" entry grows the control plane from one
+  # node to three and then deletes control plane nodes: one delete that the
+  # NVKE controller refuses, one with a fourth node, and one of a node whose
+  # kubelet is stopped.
+  #
+  # The specs end at the first failure, for the two clusters, as in the leg
+  # pools.
   controller)
-    LEG_LABEL_FILTER="podvm-nvkectl || health"
+    LEG_LABEL_FILTER="podvm-nvkectl || podvm-cp-controller || health"
+    LEG_FAIL_FAST=true
     LEG_GINKGO_TIMEOUT=45m
     ;;
 esac

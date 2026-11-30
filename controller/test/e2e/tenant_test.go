@@ -495,9 +495,9 @@ var _ = DescribeTableSubtree("NVKE with backend", withNicoVMSReleaseEntries(
 	// The entry has little else to do, so it also grows the control plane to
 	// four nodes and lets the controller shed one. A fourth control plane
 	// node is one more Kata pod with two more volumes, in a failure domain
-	// that has a control plane pod already. The delete specs of the
-	// control-plane controller are not here: one of them stops the kubelet of
-	// a node with docker exec, and a node of this backend is no container.
+	// that has a control plane pod already. The other specs of the
+	// control-plane controller are in the "podvm control-plane controller"
+	// entry.
 	Entry("podvm multi pod CIDRs", Ordered, ContinueOnFailure, Label("podvm", "podvm-multi-pod-cidrs"), testSpec{
 		buildSpec: podvmMultiPodCIDRSpec,
 		shape: clusterShape{
@@ -547,6 +547,32 @@ var _ = DescribeTableSubtree("NVKE with backend", withNicoVMSReleaseEntries(
 		options:   nvke.Options{Provision: 15 * time.Minute, Delete: 10 * time.Minute, Poll: 5 * time.Second},
 		createVia: clientNvkectl,
 		validate:  validations{provisioningOnly: true},
+	}),
+	// The control-plane controller specs that the entry with two pod ranges
+	// leaves out, on a cluster that starts with one control plane node, as
+	// the CAPD entry of that name does: the labels of the control plane
+	// nodes, the update from one node to three, and the three delete specs.
+	// One of the delete specs stops the kubelet of a node. A node of this
+	// backend is no Docker container, so the spec stops it through a pod on
+	// the node, see stopKubeletThroughPod.
+	//
+	// It has no rolling update: the spec rolls the nodes with a new version
+	// alone, and a node of this backend runs the version of its node image.
+	// The "podvm k8s upgrade" entry rolls each control plane node.
+	Entry("podvm control-plane controller", Ordered, ContinueOnFailure, Label("podvm", "podvm-cp-controller"), testSpec{
+		buildSpec: podvmSpec,
+		shape: clusterShape{
+			controlPlaneConfig: &nvke.ControlPlaneConfigSpec{DesiredCount: 1, NodeLabels: map[string]string{controlPlaneTestLabelKey: "true"}},
+			workerPools:        []nvke.NodePoolSpec{{DesiredNodeCount: 1}},
+		},
+		options: nvke.Options{Provision: 15 * time.Minute, Delete: 10 * time.Minute, Poll: 5 * time.Second},
+		// In the order in which the subtree runs them.
+		validate: validations{
+			controlPlaneController:       true,
+			controlPlaneNodeLabels:       true,
+			controlPlaneControllerUpdate: true,
+			controlPlaneControllerDelete: true,
+		},
 	}),
 	// The only entry that runs on hardware, and so the only one needing
 	// -e2e.environment. Opt-in via the "nico-forge" label, and that label

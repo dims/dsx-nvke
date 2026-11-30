@@ -137,7 +137,8 @@ jobs:
           - pools
           # The entry "podvm k8s upgrade", with a second node image.
           - upgrade
-          # The entry "podvm via nvkectl".
+          # The entries "podvm via nvkectl" and "podvm control-plane
+          # controller".
           - controller
     # The script stops itself after 75 minutes, which leaves time to keep the
     # diagnostics and to tear down.
