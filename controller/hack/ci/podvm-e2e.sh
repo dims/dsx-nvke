@@ -1932,10 +1932,18 @@ step_suite() {
   # that the tear down finds a binary that still runs after this script was
   # killed. The binary runs in the directory of its reports, where the specs
   # write tenant-diagnostics.json for a cluster that does not come up.
+  #
+  # NVKECTL_BIN is for an entry that makes its cluster through nvkectl: the
+  # specs start the nvkectl that the step images built, which is the one of
+  # the scenarios. With no such binary that entry skips, and the check after
+  # the specs then fails the step. That nvkectl keeps its token cache in the
+  # private directory, as the one of the scenarios does.
   # shellcheck disable=SC2016  # the inner shell expands its own arguments
   limited bash -c 'echo "$$" >"$1"; cd "$2"; shift 2; exec "$@"' _ "${SUITE_PID_FILE}" "${SUITE_DIR}" \
     env NVKE_CONTROLLER_RELEASES_DIR="${CONTROLLER_ROOT}/test/fixtures/fleet-releases" \
     NVKE_CONTROLLER_EXPECTED_VERSION="${CONTROLLER_BUILD_VERSION}" \
+    NVKECTL_BIN="${NVKECTL_BIN}" \
+    XDG_CACHE_HOME="${PRIVATE_DIR}/nvkectl-suite" \
     "${E2E_BIN}" \
     -test.run='^TestE2E$' \
     -test.v \
