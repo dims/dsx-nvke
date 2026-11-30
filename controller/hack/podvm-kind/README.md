@@ -639,9 +639,11 @@ cluster with the name `podvm` that was there before the run stops it at its
 first step.
 
 The lane `PodVM E2E` (`.github/workflows/podvm-e2e.yml`) runs that target on
-amd64. It starts on a pull request that changes this folder, the script or
-the request of the entry `podvm`, on a nightly schedule and by hand, and it is
-advisory: no merge waits for it.
+amd64, in legs. A leg is one run of the script on a runner of its own, with
+its own scenarios and its own label filter, and the matrix of the workflow
+names both for each leg. The lane starts on a pull request that changes this
+folder, the script or the request of the entry `podvm`, on a nightly schedule
+and by hand, and it is advisory: no merge waits for it.
 
 ## Known obstacles
 
