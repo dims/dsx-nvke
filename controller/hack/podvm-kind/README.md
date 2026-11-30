@@ -562,8 +562,10 @@ controller/hack/podvm-kind/down.sh
 ```
 
 `down.sh` stops the simulator, deletes the kind cluster, detaches the loop
-devices, deletes their files and removes the network `podvm-nodenet`. These
-things stay on the machine:
+devices, deletes their files and removes the network `podvm-nodenet`. If a
+worker container of the simulator is still there, because a cluster was not
+deleted first, `down.sh` removes it before the network. These things stay on
+the machine:
 
 - The kernel modules `vhost_vsock`, `vhost_net` and `openvswitch`, and the
   inotify limit, until the next restart.
