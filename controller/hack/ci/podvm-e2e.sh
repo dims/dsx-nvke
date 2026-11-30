@@ -186,6 +186,9 @@ DAEMON_DEV=""
 HOST_CLUSTER_OWNED=false
 SIM_OWNED=false
 STATE_MONITOR_PID=""
+# What a tear down left, for the last line of the output. failure.txt can
+# have the cause of a step that failed before the tear down.
+TEARDOWN_FAILURE=""
 PORT_FORWARD_PID=""
 PORT_FORWARD_RESTARTS=0
 API_PORT=""
@@ -237,6 +240,12 @@ run_step() {
   rm -f "${STATE_DIR}/step-log.txt"
   log "step ${name}: start, limit ${minutes} min"
   "${fn}"
+  # The step passed, so a message that a command of it left is no cause of
+  # a failure. A pipeline in a process substitution leaves one through the
+  # ERR trap when it ends with an error that nothing reads, as the search
+  # for skipped specs does when no spec skipped. A later failure with no
+  # message of its own would show that text as its cause.
+  rm -f "${STATE_DIR}/failure.txt"
   elapsed=$((SECONDS - started))
   printf '%s\t%s\t%s\n' "${name}" "${elapsed}" "$((minutes * 60))" >>"${STATE_DIR}/step-times.tsv"
   log "step ${name}: passed in ${elapsed} s, limit ${minutes} min"
@@ -855,8 +864,8 @@ teardown() {
     for line in "${leftovers[@]}"; do
       log "ERROR: left after the tear down: ${line}" >&2
     done
-    [[ -e "${STATE_DIR}/failure.txt" ]] ||
-      printf '%s thing(s) left after the tear down, first: %s\n' "${#leftovers[@]}" "${leftovers[0]}" >"${STATE_DIR}/failure.txt"
+    TEARDOWN_FAILURE="${#leftovers[@]} thing(s) left after the tear down, first: ${leftovers[0]}"
+    [[ -e "${STATE_DIR}/failure.txt" ]] || printf '%s\n' "${TEARDOWN_FAILURE}" >"${STATE_DIR}/failure.txt"
     return 1
   fi
   log "tear down: no kind cluster, no network ${NODE_NETWORK}, no simulator, no loop device of the run"
@@ -913,6 +922,7 @@ finish() {
     log "PASSED; diagnostics in ${STATE_DIR}"
   else
     failure="$(head -n 1 "${STATE_DIR}/failure.txt" 2>/dev/null)"
+    [[ "${failed_step}" != teardown ]] || failure="${TEARDOWN_FAILURE}"
     log "FAILED in step ${failed_step:-none} (exit ${rc}): ${failure:-a command ended with an error, the lines above have it}; diagnostics in ${STATE_DIR}" >&2
   fi
   exit "${rc}"
@@ -938,7 +948,7 @@ if [[ "${MODE}" == teardown ]]; then
   if teardown; then
     exit 0
   fi
-  log "FAILED in step teardown (exit ${STEP_CODES[teardown]}): $(head -n 1 "${STATE_DIR}/failure.txt" 2>/dev/null); diagnostics in ${STATE_DIR}" >&2
+  log "FAILED in step teardown (exit ${STEP_CODES[teardown]}): ${TEARDOWN_FAILURE}; diagnostics in ${STATE_DIR}" >&2
   exit "${STEP_CODES[teardown]}"
 fi
 [[ "${MODE}" == run ]] || { echo "usage: $0 [teardown]" >&2; exit 1; }
