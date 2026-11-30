@@ -550,7 +550,8 @@ runtime makes `configuration-clh-runtime-rs.toml` for arm64, and the chart
   tests of `podvm-bootstrap` and of `wait-for-clock`, and the test of
   `format-if-empty`. One advisory lane runs the image in a pod, on amd64 only:
   `PodVM E2E` builds it and runs it as the three control plane nodes of a
-  cluster on the kind host cluster.
+  cluster on the kind host cluster, first for the scenarios and then for
+  specs of the shared E2E suite.
   [The run with no person](../../controller/hack/podvm-kind/README.md#the-run-with-no-person)
   says what that lane runs.
 - No workflow publishes the image. The lane builds it for its own run and
