@@ -474,15 +474,24 @@ var _ = DescribeTableSubtree("NVKE with backend", withNicoVMSReleaseEntries(
 	// entry of their own, as nico-vms has, because the entry above has the
 	// scans and the reboot, and one job of the pod VM lane has about an hour.
 	// The cluster is not encrypted, as in those two entries.
+	//
+	// The entry also has the post ready checks and the certificate renewal of
+	// the "CAPD" entry. Two of them reach a control plane node of this
+	// backend: the memory that each node reserves, and the restart of the
+	// static pods of each control plane node with new certificates. The
+	// memory check wants one reservation for each node, so the entry names
+	// the reservation of the control plane, with the value that the request
+	// has without it.
 	Entry("podvm node pools", Ordered, ContinueOnFailure, Label("podvm", "podvm-nodepool"), testSpec{
 		buildSpec: podvmSpec,
 		shape: clusterShape{
-			controlPlaneConfig: &nvke.ControlPlaneConfigSpec{DesiredCount: 3},
+			controlPlaneConfig: &nvke.ControlPlaneConfigSpec{DesiredCount: 3, SystemReservedMemory: podvmSystemReservedMemory},
 			workerPools:        []nvke.NodePoolSpec{{DesiredNodeCount: 1}},
 		},
 		options: nvke.Options{Provision: 15 * time.Minute, Delete: 10 * time.Minute, Poll: 5 * time.Second},
 		// In the order in which the subtree runs them.
 		validate: validations{
+			postReadyChecks: true, certificateRenewal: true,
 			csrApproval: true, clusterConfig: true,
 			nodeReplacement: true, manualScaleDown: true,
 			nodePoolLifecycle: true, nodePoolCascade: true,
