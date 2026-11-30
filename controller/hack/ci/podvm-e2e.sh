@@ -35,10 +35,10 @@
 #                             (default: controller/.local/podvm-e2e-work/<run>)
 #   PODVM_E2E_KATA_GUEST_DIR  a directory with vmlinux and kata-containers.img. When it is set,
 #                             the two guest builds do not run
-#   PODVM_E2E_LEG             the part of the lane that this run is: scenarios, pools or upgrade
-#                             (default: scenarios). A leg sets the five settings below that
-#                             name "the leg" as their default. The list of the legs, with
-#                             what each one runs, is below the settings
+#   PODVM_E2E_LEG             the part of the lane that this run is: scenarios, pools, upgrade
+#                             or controller (default: scenarios). A leg sets the five settings
+#                             below that name "the leg" as their default. The list of the legs,
+#                             with what each one runs, is below the settings
 #   PODVM_E2E_SCENARIOS       the scenarios to run, out of "1 2 3 8 10", or "none" for a run
 #                             of the specs alone (default: those of the leg)
 #   PODVM_E2E_RUN_LIMIT       minutes after which the run stops itself (default: 75)
@@ -144,6 +144,12 @@ case "${LEG}" in
     LEG_LABEL_FILTER="podvm-upgrade || health"
     LEG_GINKGO_TIMEOUT=45m
     LEG_UPGRADE_VERSION=1.37.0
+    ;;
+  # The entries that start with one control plane node. The "podvm via
+  # nvkectl" entry makes its cluster and a worker pool through nvkectl.
+  controller)
+    LEG_LABEL_FILTER="podvm-nvkectl || health"
+    LEG_GINKGO_TIMEOUT=45m
     ;;
 esac
 
@@ -1072,7 +1078,7 @@ step_machine_check() {
     aarch64) HOST_ARCH=arm64 ;;
     *) fail "unsupported architecture $(uname -m)" ;;
   esac
-  [[ -n "${LEG_LABEL_FILTER}" ]] || fail "PODVM_E2E_LEG is '${LEG}': the legs are scenarios, pools and upgrade"
+  [[ -n "${LEG_LABEL_FILTER}" ]] || fail "PODVM_E2E_LEG is '${LEG}': the legs are scenarios, pools, upgrade and controller"
   if [[ "${SCENARIOS}" != none ]]; then
     for command in ${SCENARIOS}; do
       [[ " 1 2 3 8 10 " == *" ${command} "* ]] || fail "PODVM_E2E_SCENARIOS names ${command}: this script has scenarios 1, 2, 3, 8 and 10"

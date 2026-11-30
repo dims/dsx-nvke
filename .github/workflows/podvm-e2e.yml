@@ -17,7 +17,7 @@
 # schedule. Mirror-branch pushes are the PR trigger; self-hosted runners get
 # no pull_request events.
 #
-# Three legs, each amd64, on the KVM scale set of NICo VMs E2E, which this
+# Four legs, each amd64, on the KVM scale set of NICo VMs E2E, which this
 # workflow follows step by step. A leg is one run of the script on a runner of
 # its own: it builds the host cluster and then runs its part of the lane, so
 # that no leg takes much longer than the one job did. The script names the
@@ -137,6 +137,8 @@ jobs:
           - pools
           # The entry "podvm k8s upgrade", with a second node image.
           - upgrade
+          # The entry "podvm via nvkectl".
+          - controller
     # The script stops itself after 75 minutes, which leaves time to keep the
     # diagnostics and to tear down.
     timeout-minutes: 90
