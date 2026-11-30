@@ -29,12 +29,15 @@
 # controller/hack/nico-provider/** and controller/nico-sim/internal/container/**,
 # and the two lists of e2e-queue-sweeper.yml.
 #
-# The guest kernel and the guest image of Kata are built in each run, which
-# took 11 minutes of that job. No workflow publishes them as an artifact yet,
-# because such a workflow cannot run before it is on main. When one does, a
-# step here pulls the artifact into a directory and sets
-# PODVM_E2E_KATA_GUEST_DIR, and the script builds neither.
-# controller/hack/podvm-kind/kata-guest-source.sh names the sources.
+# The guest kernel and the guest image of Kata take 11 minutes to build, and
+# they are the same two files for each leg and for each run of a tree with
+# the same sources. So a run keeps them in the cache of GitHub Actions, and a
+# later run takes them from there and builds neither: it sets
+# PODVM_E2E_KATA_GUEST_DIR. The key is the word of `podvm-e2e.sh guest-key`,
+# which changes with the sources of
+# controller/hack/podvm-kind/kata-guest-source.sh, the kernel options of the
+# node image, the architecture and the build steps of the script. A cache
+# that cannot be read or written costs the 11 minutes and nothing else.
 
 name: PodVM E2E
 
@@ -341,6 +344,39 @@ jobs:
           raise_minimum fs.inotify.max_user_instances 1024
           raise_minimum fs.inotify.max_user_watches 1048576
 
+      # One word for the two guest files that this tree builds. With no word
+      # the run builds them and keeps none.
+      - name: Name the guest files of this tree
+        id: guest
+        run: |
+          if word="$(./controller/hack/ci/podvm-e2e.sh guest-key)"; then
+            echo "key=podvm-kata-guest-${word}" >> "${GITHUB_OUTPUT}"
+          else
+            echo "::warning::podvm-e2e.sh guest-key failed; this run builds the guest files and keeps none"
+          fi
+
+      - name: Restore the guest files
+        id: guest-cache
+        if: steps.guest.outputs.key != ''
+        continue-on-error: true
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: controller/.local/podvm-kata-guest
+          key: ${{ steps.guest.outputs.key }}
+
+      # The script checks the two files again, and stops when the directory
+      # that it gets has not both.
+      - name: Use the restored guest files
+        if: steps.guest-cache.outputs.cache-hit == 'true'
+        run: |
+          dir="${GITHUB_WORKSPACE}/controller/.local/podvm-kata-guest"
+          if [[ -s "${dir}/vmlinux" && -s "${dir}/kata-containers.img" ]]; then
+            ls -l "${dir}"
+            echo "PODVM_E2E_KATA_GUEST_DIR=${dir}" >> "${GITHUB_ENV}"
+          else
+            echo "::warning::the cache gave no guest kernel or no guest image; this run builds them"
+          fi
+
       - name: Run the pod VM E2E lane
         env:
           # clusterctl reads provider manifests through the GitHub API; this
@@ -348,6 +384,31 @@ jobs:
           # the token to clusterctl and to no other program.
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: make test-e2e-podvm-ci
+
+      # After a run that built the guest files, whatever its result: the two
+      # builds are over when the files are there, and the next run of this
+      # tree need not build them again.
+      - name: Keep the guest files of this run
+        id: guest-built
+        if: always() && steps.guest.outputs.key != '' && steps.guest-cache.outputs.cache-hit != 'true'
+        run: |
+          built="${PODVM_E2E_WORK_DIR}/kata-guest"
+          kept="${GITHUB_WORKSPACE}/controller/.local/podvm-kata-guest"
+          if [[ -s "${built}/vmlinux" && -s "${built}/kata-containers.img" ]]; then
+            mkdir -p "${kept}"
+            cp "${built}/vmlinux" "${built}/kata-containers.img" "${kept}/"
+            echo "built=true" >> "${GITHUB_OUTPUT}"
+          fi
+
+      # Two legs that start together both build and both save: the second
+      # save finds the key taken, which is no fault.
+      - name: Save the guest files
+        if: always() && steps.guest-built.outputs.built == 'true'
+        continue-on-error: true
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: controller/.local/podvm-kata-guest
+          key: ${{ steps.guest.outputs.key }}
 
       # The script tears down what it made when it ends by itself, and this
       # step then finds nothing. It is for a job that was cancelled or that

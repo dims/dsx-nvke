@@ -21,6 +21,9 @@
 #   podvm-e2e.sh            the whole run, then the tear down of what the run made
 #   podvm-e2e.sh teardown   only the tear down, for a run that was killed. It removes
 #                           the kind cluster of that name, whoever made it, as down.sh does
+#   podvm-e2e.sh guest-key  print one word that names the two guest files that this tree
+#                           builds, and do nothing else. A caller that keeps the files of a
+#                           run for PODVM_E2E_KATA_GUEST_DIR of a later run keeps them by it
 #
 # Environment:
 #   NKE_E2E_STATE_DIR         diagnostics directory, the one that a workflow uploads
@@ -956,11 +959,14 @@ if [[ "${MODE}" == teardown ]]; then
   log "FAILED in step teardown (exit ${STEP_CODES[teardown]}): ${TEARDOWN_FAILURE}; diagnostics in ${STATE_DIR}" >&2
   exit "${STEP_CODES[teardown]}"
 fi
-[[ "${MODE}" == run ]] || { echo "usage: $0 [teardown]" >&2; exit 1; }
+[[ "${MODE}" == run || "${MODE}" == guest-key ]] || { echo "usage: $0 [teardown|guest-key]" >&2; exit 1; }
 
-trap finish EXIT
-trap 'on_error "${LINENO}" "${BASH_COMMAND}"' ERR
-trap 'fail "the run got a signal"' INT TERM
+# Not for guest-key: that mode makes nothing that a tear down could remove.
+if [[ "${MODE}" == run ]]; then
+  trap finish EXIT
+  trap 'on_error "${LINENO}" "${BASH_COMMAND}"' ERR
+  trap 'fail "the run got a signal"' INT TERM
+fi
 
 # ── Steps ───────────────────────────────────────────────────────────────────
 
@@ -1218,6 +1224,20 @@ step_guest_image() {
   cp -L "${out}/opt/kata/share/kata-containers/kata-containers.img" "${KATA_GUEST_DIR}/kata-containers.img"
   [[ -s "${KATA_GUEST_DIR}/kata-containers.img" ]] || fail "the guest image build left no kata-containers.img"
   log "guest image: $(du -h "${KATA_GUEST_DIR}/kata-containers.img" | cut -f1)"
+}
+
+# guest_key: one word for the two guest files that this tree builds, as a
+# hash of what the two builds read: the sources of kata-guest-source.sh, the
+# kernel options of the node image, the architecture, and the text of the
+# build steps above. Two trees with the same word build the same two files,
+# but for what the builds download. A step that is renamed ends the mode with
+# an error and not with a word for less than all steps.
+guest_key() {
+  {
+    LC_ALL=C cat "${PODVM_KIND_DIR}/kata-guest-source.sh" "${WORKSPACE_ROOT}"/cluster-api-provider-podvm/node-image/kernel/*.conf
+    uname -m
+    declare -f ensure_yq step_guest_kernel clone_kata_agent_tree adapt_image_builder_to_daemon step_guest_image
+  } | sha256sum | cut -c1-32
 }
 
 # README.md, section 1, the one more build of arm64.
@@ -1886,6 +1906,11 @@ step_suite() {
 }
 
 # ── The run ─────────────────────────────────────────────────────────────────
+
+if [[ "${MODE}" == guest-key ]]; then
+  guest_key
+  exit 0
+fi
 
 mkdir -p "${STATE_DIR}" "${WORK_DIR}" "${PRIVATE_DIR}"
 chmod 700 "${PRIVATE_DIR}"

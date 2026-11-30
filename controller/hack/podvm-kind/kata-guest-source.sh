@@ -6,8 +6,10 @@
 # guest kernel vmlinux and the guest image kata-containers.img. Source it; do
 # not run it.
 #
-# controller/hack/ci/podvm-e2e.sh builds both files from these names in each
-# run. This is the one place to change when the files come from another
+# controller/hack/ci/podvm-e2e.sh builds both files from these names, in each
+# run that gets none from its caller, and `podvm-e2e.sh guest-key` makes a
+# word from this file that a cache keeps them by. This is the one place to
+# change when the files come from another
 # source, for example from an artifact of a registry. README.md of this folder
 # and the README of the node image have the same names as text for a reader, so
 # a change here is a change there. KATA_VERSION is also the default of up.sh
