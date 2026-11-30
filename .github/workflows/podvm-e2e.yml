@@ -128,14 +128,15 @@ jobs:
             scenarios: ''
             label_filter: 'podvm-happy-path || health'
             fail_fast: 'false'
-          # Specs that need no scenario. The authentication specs make no
-          # cluster: they call the NVKE controller of the host cluster. No
-          # authn-spire, as in NICo E2E: the deploy path of this lane leaves
-          # out the client of that spec, see
-          # controller/deploy/podvm-e2e/nvke-deploy.yaml.
+          # Specs that need no scenario. The "podvm node pools" entry is one
+          # cluster with the node pool operations of the "nico-containers"
+          # happy path. The authentication specs make no cluster: they call
+          # the NVKE controller of the host cluster. No authn-spire, as in
+          # NICo E2E: the deploy path of this lane leaves out the client of
+          # that spec, see controller/deploy/podvm-e2e/nvke-deploy.yaml.
           - leg: pools
             scenarios: none
-            label_filter: '(authn && !authn-spire) || authn-permissive || health'
+            label_filter: 'podvm-nodepool || (authn && !authn-spire) || authn-permissive || health'
             fail_fast: 'false'
     # The script stops itself after 75 minutes, which leaves time to keep the
     # diagnostics and to tear down.

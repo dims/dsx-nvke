@@ -467,6 +467,27 @@ var _ = DescribeTableSubtree("NVKE with backend", withNicoVMSReleaseEntries(
 		options:  nvke.Options{Provision: 15 * time.Minute, Delete: 10 * time.Minute, Poll: 5 * time.Second},
 		validate: validations{scale: true, reboot: true, agentTrace: true, cisBenchmark: true, cisBenchmarkAfterScale: true},
 	}),
+	// The node pool operations of the "nico-containers" happy path, on a
+	// cluster of the podvm backend. None of them reaches the pod VM provider:
+	// they call the REST surface of the NVKE controller or the tenant cluster,
+	// and the workers are containers of the same simulator. They have an
+	// entry of their own, as nico-vms has, because the entry above has the
+	// scans and the reboot, and one job of the pod VM lane has about an hour.
+	// The cluster is not encrypted, as in those two entries.
+	Entry("podvm node pools", Ordered, ContinueOnFailure, Label("podvm", "podvm-nodepool"), testSpec{
+		buildSpec: podvmSpec,
+		shape: clusterShape{
+			controlPlaneConfig: &nvke.ControlPlaneConfigSpec{DesiredCount: 3},
+			workerPools:        []nvke.NodePoolSpec{{DesiredNodeCount: 1}},
+		},
+		options: nvke.Options{Provision: 15 * time.Minute, Delete: 10 * time.Minute, Poll: 5 * time.Second},
+		// In the order in which the subtree runs them.
+		validate: validations{
+			csrApproval: true, clusterConfig: true,
+			nodeReplacement: true, manualScaleDown: true,
+			nodePoolLifecycle: true, nodePoolCascade: true,
+		},
+	}),
 	// The only entry that runs on hardware, and so the only one needing
 	// -e2e.environment. Opt-in via the "nico-forge" label, and that label
 	// alone: everything above runs against a simulator on the runner, while
