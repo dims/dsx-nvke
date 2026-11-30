@@ -441,6 +441,32 @@ var _ = DescribeTableSubtree("NVKE with backend", withNicoVMSReleaseEntries(
 		options:  nvke.Options{Provision: 30 * time.Minute, Delete: 10 * time.Minute, Poll: 10 * time.Second},
 		validate: validations{clusterConfig: true, nodeReplacement: true, manualScaleDown: true, nodePoolLifecycle: true, nodePoolCascade: true},
 	}),
+	// The control plane nodes of this entry are Kata pods of
+	// cluster-api-provider-podvm on the management cluster, and its worker is
+	// a container of the NICo simulator. The shape and the checks are those
+	// of the "nico-vms" happy path above, encrypted for the same reason.
+	//
+	// Its management cluster is the kind host cluster of
+	// controller/hack/podvm-kind, which only the pod VM lane builds. So the
+	// entry carries no label of another entry: "podvm" names the backend, as
+	// "capd" and "nico-vms" do, and "podvm-happy-path" names this entry. It is
+	// not "happy-path", because test-e2e-happy-path in controller/Makefile
+	// selects that label for every backend.
+	//
+	// OIDC is off in the deploy path of that host cluster, because the pod VM
+	// provider cannot read a kubeconfig Secret that uses SPIRE exec-auth
+	// (controller/deploy/podvm-e2e/controller/overlay.yaml). The two OIDC
+	// specs see that and skip themselves, as they do on any site without OIDC.
+	Entry("podvm", Ordered, ContinueOnFailure, Label("podvm", "podvm-happy-path"), testSpec{
+		buildSpec: podvmSpec,
+		shape: clusterShape{
+			controlPlaneConfig: &nvke.ControlPlaneConfigSpec{DesiredCount: 3},
+			workerPools:        []nvke.NodePoolSpec{{DesiredNodeCount: 1}},
+			etcdEncrypted:      true,
+		},
+		options:  nvke.Options{Provision: 15 * time.Minute, Delete: 10 * time.Minute, Poll: 5 * time.Second},
+		validate: validations{scale: true, reboot: true, agentTrace: true, cisBenchmark: true, cisBenchmarkAfterScale: true},
+	}),
 	// The only entry that runs on hardware, and so the only one needing
 	// -e2e.environment. Opt-in via the "nico-forge" label, and that label
 	// alone: everything above runs against a simulator on the runner, while
@@ -1999,6 +2025,57 @@ func nicoNodePoolSpecs(pools []nvke.NodePoolSpec, defaultName, defaultNodeNamePr
 			SubnetIDs:            defaultStrings(pool.SubnetIDs, nicoSubnetID),
 			SSHKeyGroupIDs:       defaultStrings(pool.SSHKeyGroupIDs, nicoSSHKeyGroupID),
 		})
+	}
+	return out
+}
+
+// What the node image of the kind host cluster in controller/hack/podvm-kind
+// carries, as cli/examples/podvm-cluster.yaml names it. A pod VM node runs the
+// Kubernetes version and the CNI packages of its image, so the request names
+// both.
+const (
+	podvmKubernetesVersion = "1.36.4"
+	podvmCNIVersion        = "2.4.2"
+	// The reservation of the worker pool in that example. The control plane
+	// skeleton has the same value, because the default is more memory than
+	// the guest of a pod has.
+	podvmSystemReservedMemory = "512Mi"
+)
+
+// podvmSpec builds a topology whose control plane nodes are Kata pods of
+// cluster-api-provider-podvm and whose workers are containers of the NICo
+// simulator. The workers take the seed identifiers of the nico-containers
+// entries. What belongs to the host cluster, such as the address of the
+// control plane Service and the node image, is in the skeletons of
+// internal/nvke/podvm_request.go.
+func podvmSpec(_ config.Config, name string, shape clusterShape) nvke.ClusterSpec {
+	return nvke.ClusterSpec{
+		Name:              name,
+		Backend:           nvke.BackendPodVM,
+		KubernetesVersion: cmp.Or(shape.kubernetesVersion, podvmKubernetesVersion),
+		CNIPlugin:         cmp.Or(shape.cniPlugin, CNIPluginOVN),
+		CNIVersion:        podvmCNIVersion,
+		SiteID:            nicoSiteID,
+		VpcID:             nicoVpcID,
+		ControlPlane: nvke.ControlPlane{
+			EtcdEncrypted: shape.etcdEncrypted,
+			// The builder refuses a VIP, so an entry that names one fails
+			// at the create and not later.
+			ControlPlaneVIP: shape.controlPlaneVIP,
+			// No defaults here: the control plane skeleton has the
+			// reservation and the surge of the example.
+			Config: shape.controlPlaneConfig,
+		},
+		Workers: podvmNodePoolSpecs(shape.workerPools, "worker", "w"),
+	}
+}
+
+// podvmNodePoolSpecs fills each worker pool as nicoNodePoolSpecs does, with
+// the system reservation of the example in place of 1Gi.
+func podvmNodePoolSpecs(pools []nvke.NodePoolSpec, defaultName, defaultNodeNamePrefix string) []nvke.NodePoolSpec {
+	out := nicoNodePoolSpecs(pools, defaultName, defaultNodeNamePrefix)
+	for i := range out {
+		out[i].SystemReservedMemory = cmp.Or(pools[i].SystemReservedMemory, podvmSystemReservedMemory)
 	}
 	return out
 }
