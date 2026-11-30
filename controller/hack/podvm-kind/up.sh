@@ -401,7 +401,11 @@ step_storage() {
         size="${spec##*:}"
         file="${STATE_DIR}/disks/${node}-${name}.img"
         [[ -f "${file}" ]] || truncate -s "${size}" "${file}"
-        dev="$(as_root losetup --noheadings --output NAME --associated "${file}" | head -n 1)"
+        # A device that an earlier up.sh attached to this file. Not with
+        # losetup --associated: for a device that it cannot open, it takes
+        # the path in place of the file, and so a device of another
+        # container whose file has the same path.
+        dev="$(as_root "${HERE}/loop-devices.sh" "${file}" | awk 'NR == 1 {print $1}')"
         [[ -n "${dev}" ]] || dev="$(attach_loop "${file}")" || die "cannot attach a loop device to ${file}"
         majmin="$(cat "/sys/block/${dev##*/}/dev")"
         docker exec "${node}" sh -c "[ -e ${dev} ] || mknod -m 660 ${dev} b ${majmin%%:*} ${majmin##*:}"
