@@ -193,6 +193,18 @@ E2E_BIN="${WORK_DIR}/nvke-e2e.test"
 E2E_CONFIG="${WORK_DIR}/e2e-config.json"
 # The log, the reports and the artifacts of the specs, in the diagnostics.
 SUITE_DIR="${STATE_DIR}/suite"
+# The logs of the commands that pull an image or download what a build needs:
+# the image builds of the lane and what feeds them. run_logged runs such a
+# command again after a fetch fault. Each of them makes an image or a file
+# from nothing, so a second run does no harm.
+FETCHING_LOGS=" guest-kernel-build.log guest-image-build.log kata-deploy-image.log base-image-build.log node-image-build.log controller-image-build.log provider-image-build.log profiles-image-build.log nvkectl-build.log upgrade-image-build.log "
+# What a fetch fault looks like in such a log: a registry, a mirror or the
+# network failed, and not the build. The first three are the rate limit and
+# the missing layer of the Docker Hub mirror, as Docker and BuildKit print
+# them. The last is the Go proxy, as in build_with_retry of ci/backend-e2e.sh.
+FETCH_FAULT='429 Too Many Requests|toomanyrequests|httpReadSeeker: failed open|could not fetch content descriptor|TLS handshake timeout|i/o timeout|connection reset by peer|Temporary failure in name resolution|Could not resolve host|50[234] (Bad Gateway|Service Unavailable|Gateway Time-?out)|proxy\.golang\.org.*(stream error|unexpected EOF|connection reset)'
+# The seconds before the second try. The third try waits two times as long.
+FETCH_RETRY_WAIT=20
 SUITE_PID_FILE="${PRIVATE_DIR}/suite.pid"
 # The token cache of the nvkectl that the specs start. Each program that the
 # test binary starts has this directory in its environment.
@@ -350,15 +362,34 @@ limited() {
 # run_logged FILE COMMAND...: the same, with the output in a file of the
 # diagnostics. When the step fails, the end of that file goes to the job log,
 # after the redaction: print_failure_digest reads the name that this leaves.
+#
+# A command that pulls an image or downloads what a build needs runs again
+# after a fetch fault, up to three times, with 20 s and then 40 s between two
+# tries: FETCHING_LOGS has the logs of those commands. The fault must be in
+# the lines that this try wrote. A command that fails for another reason ends
+# the step at its first try, and a command that fails three times ends it with
+# the output of the last try.
 run_logged() {
-  local file="${STATE_DIR}/$1" rc=0
+  local name="$1" file="${STATE_DIR}/$1" rc try tries=1 from fault
   shift
+  [[ "${FETCHING_LOGS}" != *" ${name} "* ]] || tries=3
   printf '%s\n' "${file}" >"${STATE_DIR}/step-log.txt"
-  printf '=== %s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*" >>"${file}"
-  limited "$@" >>"${file}" 2>&1 || rc=$?
-  if ((rc != 0)); then
-    fail "$1 ended with exit code ${rc}; the end of its output is below, and all of it is in ${file}"
-  fi
+  for ((try = 1; ; try++)); do
+    from=0
+    [[ ! -f "${file}" ]] || from="$(wc -l <"${file}")"
+    printf '=== %s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*" >>"${file}"
+    rc=0
+    limited "$@" >>"${file}" 2>&1 || rc=$?
+    ((rc != 0)) || return 0
+    fault=""
+    # The first fault of this try. One line can have two, and the log line
+    # below names one.
+    ((try >= tries)) || fault="$(tail -n "+$((from + 1))" "${file}" | grep -E -o "${FETCH_FAULT}" | head -n 1 || true)"
+    [[ -n "${fault}" ]] || break
+    log "WARNING: $1 ended with exit code ${rc} after a fetch fault (${fault}), try ${try} of ${tries} for ${name}; the next try starts in $((try * FETCH_RETRY_WAIT)) s"
+    sleep "$((try * FETCH_RETRY_WAIT))"
+  done
+  fail "$1 ended with exit code ${rc}$( ((try == 1)) || echo " in try ${try} of ${tries}"); the end of its output is below, and all of it is in ${file}"
 }
 
 # Each call of kubectl, nvkectl and the API has a limit of its own, so that a
