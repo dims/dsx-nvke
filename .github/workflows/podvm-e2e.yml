@@ -9,8 +9,9 @@
 # the kind host cluster of controller/hack/podvm-kind needs modprobe, losetup
 # and the Docker daemon of the host, and Kata needs KVM.
 # Advisory, and it stays advisory: it needs an NVIDIA runner with KVM, and it
-# takes longer than a merge gate member may. The steps took about 35 minutes
-# on a machine with 64 CPUs, so the push paths are only the lane's own files,
+# takes longer than a merge gate member may. One job took 47 minutes on that
+# runner: 26 for the set up, 9 for the scenarios and 11 for the specs. So the
+# push paths are only the lane's own files,
 # and a mirror-branch run is skipped unless the pull request itself touches
 # them; everything else the lane depends on is covered by the nightly
 # schedule. Mirror-branch pushes are the PR trigger; self-hosted runners get
@@ -24,7 +25,7 @@
 # and the two lists of e2e-queue-sweeper.yml.
 #
 # The guest kernel and the guest image of Kata are built in each run, which
-# takes about nine minutes. No workflow publishes them as an artifact yet,
+# took 11 minutes of that job. No workflow publishes them as an artifact yet,
 # because such a workflow cannot run before it is on main. When one does, a
 # step here pulls the artifact into a directory and sets
 # PODVM_E2E_KATA_GUEST_DIR, and the script builds neither.
