@@ -194,6 +194,9 @@ E2E_CONFIG="${WORK_DIR}/e2e-config.json"
 # The log, the reports and the artifacts of the specs, in the diagnostics.
 SUITE_DIR="${STATE_DIR}/suite"
 SUITE_PID_FILE="${PRIVATE_DIR}/suite.pid"
+# The token cache of the nvkectl that the specs start. Each program that the
+# test binary starts has this directory in its environment.
+SUITE_CACHE_DIR="${PRIVATE_DIR}/nvkectl-suite"
 SIM_PID_FILE="${PODVM_KIND_STATE_DIR}/nico-sim/nico-sim.pid"
 PORT_FORWARD_PID_FILE="${PRIVATE_DIR}/port-forward.pid"
 STATE_MONITOR_PID_FILE="${PRIVATE_DIR}/state-monitor.pid"
@@ -871,6 +874,39 @@ stop_suite() {
     kill -KILL "${pid}" 2>/dev/null
   fi
   rm -f "${SUITE_PID_FILE}"
+  stop_suite_children
+}
+
+# The programs that the test binary started, when they still run after it. An
+# entry that makes its cluster through nvkectl starts a kubectl port forward
+# and ends it after its last spec. When the specs end at the first failure,
+# Ginkgo skips that end, and the port forward goes on with no parent. Each
+# program that the binary started has the environment of the binary, and in it
+# the cache directory of this run, so no program of another run is taken.
+stop_suite_children() {
+  local file pid left="" ids _
+  # One grep for all processes: a machine can have some thousand of them. It
+  # reads each environment as a list of entries with a zero byte between two.
+  # grep ends with an error for a process that this user may not read, and
+  # where no process has the directory.
+  while IFS= read -r file; do
+    pid="${file#/proc/}"
+    pid="${pid%/environ}"
+    [[ "${pid}" != "$$" && "${pid}" != "${BASHPID}" ]] || continue
+    left="${left} ${pid}"
+  done < <(grep -lxzF "XDG_CACHE_HOME=${SUITE_CACHE_DIR}" /proc/[0-9]*/environ 2>/dev/null || true)
+  [[ -n "${left}" ]] || return 0
+  ids="${left# }"
+  log "ending what the test binary left: $(ps -o comm= -p "${ids// /,}" 2>/dev/null | sort | uniq -c | awk '{printf "%s%s %s", sep, $1, $2; sep = ", "}')"
+  # shellcheck disable=SC2086  # one argument for each process
+  kill ${left} 2>/dev/null || true
+  for _ in $(seq 1 5); do
+    # shellcheck disable=SC2086
+    kill -0 ${left} 2>/dev/null || return 0
+    sleep 1
+  done
+  # shellcheck disable=SC2086
+  kill -KILL ${left} 2>/dev/null || true
 }
 
 # The loop devices of the volumes of this run, each with its file, as
@@ -1930,7 +1966,7 @@ suite_results() {
 # The specs make their own cluster, with the address of the control plane
 # Service of the example, so no other cluster may be there.
 step_suite() {
-  local minutes="${GINKGO_TIMEOUT%m}" rc=0 clusters failed
+  local minutes="${GINKGO_TIMEOUT%m}" rc=0 clusters failed runner
   local -a selection=("-ginkgo.label-filter=${LABEL_FILTER}")
   [[ "${FAIL_FAST}" != true ]] || selection+=(-ginkgo.fail-fast)
   clusters="$(host_kubectl get clusters.cluster.x-k8s.io -A --no-headers 2>/dev/null | grep -c . || true)"
@@ -1952,27 +1988,43 @@ step_suite() {
   # the scenarios. With no such binary that entry skips, and the check after
   # the specs then fails the step. That nvkectl keeps its token cache in the
   # private directory, as the one of the scenarios does.
-  # shellcheck disable=SC2016  # the inner shell expands its own arguments
-  limited bash -c 'echo "$$" >"$1"; cd "$2"; shift 2; exec "$@"' _ "${SUITE_PID_FILE}" "${SUITE_DIR}" \
-    env NVKE_CONTROLLER_RELEASES_DIR="${CONTROLLER_ROOT}/test/fixtures/fleet-releases" \
-    NVKE_CONTROLLER_EXPECTED_VERSION="${CONTROLLER_BUILD_VERSION}" \
-    NVKECTL_BIN="${NVKECTL_BIN}" \
-    XDG_CACHE_HOME="${PRIVATE_DIR}/nvkectl-suite" \
-    "${E2E_BIN}" \
-    -test.run='^TestE2E$' \
-    -test.v \
-    -test.timeout="$((minutes + 5))m" \
-    -e2e.config="${E2E_CONFIG}" \
-    -ginkgo.v \
-    -ginkgo.no-color \
-    -ginkgo.fail-on-empty \
-    -ginkgo.timeout="${GINKGO_TIMEOUT}" \
-    "${selection[@]}" \
-    "-ginkgo.junit-report=${SUITE_DIR}/junit.xml" \
-    "-ginkgo.json-report=${SUITE_DIR}/report.json" \
-    "-e2e.artifacts-dir=${SUITE_DIR}/artifacts" \
-    2>&1 | tee "${SUITE_DIR}/e2e.log" | suite_progress >&3 || rc=$?
+  #
+  # The output of the binary goes to a file and not into a pipe, and the lines
+  # of this step come from that file until the binary is gone. A program that
+  # the binary started and left keeps each pipe of the binary open, so a
+  # reader of a pipe would wait for that program and not for the binary. The
+  # step then ends such a program.
+  : >"${SUITE_DIR}/e2e.log"
+  # The braces keep a binary that fails from the ERR trap of this script: the
+  # exit code goes to the wait below.
+  {
+    # shellcheck disable=SC2016  # the inner shell expands its own arguments
+    limited bash -c 'echo "$$" >"$1"; cd "$2"; shift 2; exec "$@"' _ "${SUITE_PID_FILE}" "${SUITE_DIR}" \
+      env NVKE_CONTROLLER_RELEASES_DIR="${CONTROLLER_ROOT}/test/fixtures/fleet-releases" \
+      NVKE_CONTROLLER_EXPECTED_VERSION="${CONTROLLER_BUILD_VERSION}" \
+      NVKECTL_BIN="${NVKECTL_BIN}" \
+      XDG_CACHE_HOME="${SUITE_CACHE_DIR}" \
+      "${E2E_BIN}" \
+      -test.run='^TestE2E$' \
+      -test.v \
+      -test.timeout="$((minutes + 5))m" \
+      -e2e.config="${E2E_CONFIG}" \
+      -ginkgo.v \
+      -ginkgo.no-color \
+      -ginkgo.fail-on-empty \
+      -ginkgo.timeout="${GINKGO_TIMEOUT}" \
+      "${selection[@]}" \
+      "-ginkgo.junit-report=${SUITE_DIR}/junit.xml" \
+      "-ginkgo.json-report=${SUITE_DIR}/report.json" \
+      "-e2e.artifacts-dir=${SUITE_DIR}/artifacts" ||
+      exit "$?"
+  } >>"${SUITE_DIR}/e2e.log" 2>&1 &
+  runner=$!
+  tail -n +1 -f --pid="${runner}" "${SUITE_DIR}/e2e.log" 2>/dev/null | suite_progress >&3 ||
+    log "WARNING: the lines of the specs could not be read; their output is in ${SUITE_DIR}/e2e.log"
+  wait "${runner}" || rc=$?
   rm -f "${SUITE_PID_FILE}"
+  stop_suite_children
   suite_results
   if ((rc != 0)); then
     failed="$(suite_spec_states | awk -F'\t' '$1 != "passed" && $1 != "skipped" {n++; if (n == 1) first = $2} END {if (n) printf "%s spec(s) did not pass, the first: %s", n, first}')"
