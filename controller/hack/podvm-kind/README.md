@@ -15,6 +15,7 @@ same set on one Linux machine, in a kind cluster, so that the
 | `kata-deploy-values.yaml` | Values for the `kata-deploy` chart: the runtime class `kata-podvm` |
 | `kata-deploy-values-arm64.yaml` | What differs on arm64: the kata-deploy image, because the one of Kata 4.4.0 has no Cloud Hypervisor configuration for arm64, and the kernel parameters with which the guest boots with ACPI |
 | `kata-deploy-image.sh` | Builds that image on arm64: the image of Kata with the one configuration file more |
+| `kata-guest-source.sh` | The sources of the guest kernel and of the guest image of section 1, as names that a script reads |
 | `metallb.yaml` | The address pool of the control plane Service |
 | `local-static-provisioner-values.yaml` | Values for the local static provisioner: the storage class `podvm-block` |
 | `SCENARIOS.md` | Ten scenarios for the cluster of this page, each with its commands and a pass rule |
