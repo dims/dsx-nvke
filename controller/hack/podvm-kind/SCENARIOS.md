@@ -334,10 +334,17 @@ ID=$(nvkectl get clusters podvm-example -o json | jq -r '.[0].id')
 sed "s/^clusterID: .*/clusterID: $ID/" $NVKE/cli/examples/podvm-nico-mock-nodepool.yaml | nvkectl create nodepool -f -
 nvkectl patch nodepool extra-workers --cluster podvm-example --patch 'desiredNodeCount: 2'
 nodes                                        # wait for three workers with True
-curl -X DELETE -H "Authorization: Bearer $TOKEN" "$API/api/nodes/<ID of one worker>"
-kc get node <name of another worker> -o jsonpath='{.status.nodeInfo.bootID}{"\n"}'
-kc label node <name of that worker> nvke.nvidia.com/reboot=try-1
+GONE=$(nodes | awk -F'\t' '$4 == "false" {print $1; exit}')
+curl -X DELETE -H "Authorization: Bearer $TOKEN" "$API/api/nodes/$GONE"
+nodes                                        # wait: that worker is gone, and three workers have True
+WORKER=$(nodes | awk -F'\t' '$4 == "false" && $5 == "True" {print $2; exit}')
+kc get node $WORKER -o jsonpath='{.status.nodeInfo.bootID}{"\n"}'
+kc label node $WORKER nvke.nvidia.com/reboot=try-1
 ```
+
+`GONE` is the ID of the first worker of the list, and `WORKER` is the name of
+the first worker of the list that is ready after the delete. A line of `nodes`
+has `false` in its fourth place for a worker.
 
 - **See, add.** The new workers join and are Ready. `docker ps` shows one
   container for each worker.
