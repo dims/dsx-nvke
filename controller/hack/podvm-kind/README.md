@@ -584,6 +584,29 @@ the machine:
 - The site `podvm` in the settings of `nvkectl`, and its token cache.
 - The folder `~/podvm-try`, with the files of the scenarios.
 
+## The run with no person
+
+`controller/hack/ci/podvm-e2e.sh` runs sections 1 to 7 of this page and
+scenarios 1, 2, 3, 8 and 10 of the scenarios page with no person, and then
+`down.sh`. From the repository root:
+
+```bash
+make test-e2e-podvm-ci
+```
+
+Each step has a time limit, and the exit code and the last line name a step
+that fails. The first lines of the script have its settings and its exit
+codes. The script puts what this page puts into the home directory and into
+`/tmp` under `controller/.local`: the Kata trees, the guest files, the files
+of `up.sh`, the kubeconfigs and the site of `nvkectl`. It builds the same
+image names as this page. At its end it removes the host cluster, and a kind
+cluster with the name `podvm` that was there before the run stops it at its
+first step.
+
+The lane `PodVM E2E` (`.github/workflows/podvm-e2e.yml`) runs that target on
+amd64. It starts on a pull request that changes this folder or the script, on
+a nightly schedule and by hand, and it is advisory: no merge waits for it.
+
 ## Known obstacles
 
 - **A firewall that drops forwarded packets of a Docker bridge.** Then no
@@ -638,4 +661,6 @@ the machine:
 - `nvkeOIDCAuth`. The deploy path turns it off: the provider reads the
   kubeconfig Secret of a cluster, and with OIDC that kubeconfig needs the SPIRE
   exec-auth program, which the image of the provider does not have.
-- A workflow. No lane runs this folder.
+- Scenarios 4 to 7 and 9 in a workflow, and any workflow on arm64. The lane
+  of [The run with no person](#the-run-with-no-person) runs the other five
+  scenarios, on amd64.
