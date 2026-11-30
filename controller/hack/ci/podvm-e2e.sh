@@ -746,7 +746,7 @@ machine_facts_summary() {
 
 collect_diagnostics() {
   local -a host=(kubectl --context "kind-${KIND_CLUSTER_NAME}")
-  local pod name node namespace tenant token
+  local pod name node namespace tenant token secret
   mkdir -p "${STATE_DIR}"
   capture docker-ps.txt docker ps --all --no-trunc
   capture docker-networks.txt docker network ls
@@ -828,16 +828,25 @@ collect_diagnostics() {
       api "${API}/api/nodes?clusterName=${CLUSTER}" >"${STATE_DIR}/api-nodes.json" 2>&1
     fi
     # A cluster that the specs of controller/test/e2e made and kept after a
-    # spec failed. Tenant access publishes its kubeconfig as a Secret of the
-    # host cluster. The copy goes to the private directory, and only what
-    # kubectl prints with it goes to the diagnostics.
+    # spec failed. The host cluster has its kubeconfigs as Secrets. The copy
+    # goes to the private directory, and only what kubectl prints with it
+    # goes to the diagnostics.
     mkdir -p "${PRIVATE_DIR}"
     while IFS= read -r name; do
       [[ -n "${name}" && "${name}" != "${CLUSTER}" ]] || continue
       mkdir -p "${STATE_DIR}/tenants"
       tenant="${PRIVATE_DIR}/tenant-${name}.kubeconfig"
-      timeout 30 "${host[@]}" -n nvke-system get secret "${name}-kubeconfig" -o jsonpath='{.data.value}' 2>/dev/null |
-        base64 -d >"${tenant}" 2>/dev/null
+      # First the admin kubeconfig of tenant access, which nvkectl gets for
+      # scenario 1: it has a client certificate. Then, for a cluster that has
+      # none yet, the kubeconfig that the controllers use. With OIDC the user
+      # of that one is the SPIRE exec-auth plugin, which the pods of the
+      # controllers have and this machine does not, and the three files
+      # below then say so.
+      for secret in "${name}-admin-kubeconfig" "${name}-kubeconfig"; do
+        timeout 30 "${host[@]}" -n nvke-system get secret "${secret}" -o jsonpath='{.data.value}' 2>/dev/null |
+          base64 -d >"${tenant}" 2>/dev/null
+        [[ ! -s "${tenant}" ]] || break
+      done
       if [[ -s "${tenant}" ]]; then
         capture "tenants/${name}-nodes.txt" kubectl --kubeconfig "${tenant}" get nodes -o wide
         capture "tenants/${name}-pods.txt" kubectl --kubeconfig "${tenant}" get pods -A -o wide
