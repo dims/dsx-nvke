@@ -161,6 +161,16 @@ case "${LEG}" in
     ;;
   # The "podvm with etcd encryption" entry: one cluster that is born with
   # etcd encryption, with the rotation of its key.
+  #
+  # No leg selects the "podvm brownfield OIDC enablement" entry yet, whose
+  # label is podvm-oidc-enable. In one of two runs the spec "authenticates the
+  # controller SPIRE identity on the tenant apiserver" got no "yes" to its
+  # question "can-i delete nodes", nine seconds after NVKE had reported OIDC as
+  # enabled. In the other run the API server of the node that got its
+  # authentication configuration last answered 401 to a SPIRE token for 9.6 s
+  # after that report, and the Service of the endpoint gives a call to any of
+  # the three API servers. The entry joins the leg "encryption" when the node
+  # agent waits until the API server has loaded the configuration.
   encryption)
     LEG_LABEL_FILTER="podvm-encryption || health"
     LEG_GINKGO_TIMEOUT=45m
@@ -2132,8 +2142,8 @@ step_suite() {
     fail "the specs that match '${LABEL_FILTER}' failed with exit code ${rc}: ${failed:-the report names no spec that failed}"
   fi
   # The list of backend-e2e-lib.sh as it is: pod_cidr_test.go, whose spec is
-  # for a cluster with two pod ranges, and oidc_test.go, because OIDC is off
-  # in the deploy path of this host cluster.
+  # for a cluster with two pod ranges, and oidc_test.go, whose first spec
+  # skips in the brownfield entry while that cluster has no OIDC yet.
   e2e_assert_no_new_skips log "${SUITE_DIR}/e2e.log" ||
     fail "a spec skipped at run time that this lane expects to run; the line above names its file"
   e2e_wait_for_zero_tenant_clusters host_kubectl log ||

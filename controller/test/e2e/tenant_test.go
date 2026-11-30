@@ -453,10 +453,11 @@ var _ = DescribeTableSubtree("NVKE with backend", withNicoVMSReleaseEntries(
 	// not "happy-path", because test-e2e-happy-path in controller/Makefile
 	// selects that label for every backend.
 	//
-	// OIDC is off in the deploy path of that host cluster, because the pod VM
-	// provider cannot read a kubeconfig Secret that uses SPIRE exec-auth
-	// (controller/deploy/podvm-e2e/controller/overlay.yaml). The two OIDC
-	// specs see that and skip themselves, as they do on any site without OIDC.
+	// OIDC is on in the deploy path of that host cluster
+	// (controller/deploy/podvm-e2e/controller/overlay.yaml), so the two OIDC
+	// specs run in this entry and in each other entry of the backend that is
+	// not provisioningOnly. The pod VM provider reads the kubeconfig Secret
+	// of the cluster through the SPIRE exec-auth plugin then.
 	Entry("podvm", Ordered, ContinueOnFailure, Label("podvm", "podvm-happy-path"), testSpec{
 		buildSpec: podvmSpec,
 		shape: clusterShape{
@@ -615,8 +616,17 @@ var _ = DescribeTableSubtree("NVKE with backend", withNicoVMSReleaseEntries(
 	// the kubeadm configuration of the cluster, and only a node that joins
 	// later reads it.
 	//
-	// It needs nvkeOIDCAuth in the deploy path of the host cluster. Its label
-	// is "podvm-oidc-enable", and no leg of the pod VM lane selects it.
+	// It needs nvkeOIDCAuth in the deploy path of the host cluster, which
+	// controller/deploy/podvm-e2e has. A person selects it with
+	// "podvm-oidc-enable", and no leg of the pod VM lane does yet.
+	// In one of two runs the spec "authenticates the controller SPIRE identity
+	// on the tenant apiserver" got no "yes" to its question "can-i delete
+	// nodes", nine seconds after NVKE had reported OIDC as enabled. In the other
+	// run the API server of the node that got its authentication configuration
+	// last answered 401 to a SPIRE token for 9.6 s after that report, and the
+	// Service of the endpoint gives a call to any of the three API servers. The
+	// entry joins the leg "encryption" when the node agent waits until the API
+	// server has loaded the configuration.
 	Entry("podvm brownfield OIDC enablement", Ordered, ContinueOnFailure, Label("podvm", "podvm-oidc-enable"), testSpec{
 		buildSpec: podvmSpec,
 		shape: clusterShape{

@@ -620,8 +620,9 @@ the trace of each node is in the audit log of its node agent, a worker pool
 scales up and down, a worker reboots by the label, a pod of each node reaches
 a pod of another node and a Service after each of those, the cluster is
 deleted, and the Secret of tenant access is gone. The two OIDC specs of the
-suite skip themselves, because OIDC is off here, see
-[What is not covered](#what-is-not-covered).
+suite run too, because the deploy path turns OIDC on: the identities of NVKE
+are authorized on the API server of the cluster, and the kubeconfig and trust
+bundle Secrets are gone after the delete.
 `NKE_E2E_LABEL_FILTER` picks other specs, `PODVM_E2E_SUITE=false` leaves the
 specs out, and `PODVM_E2E_SCENARIOS=none` runs the specs alone.
 
@@ -719,9 +720,6 @@ advisory: no merge waits for it.
 - A restart of the machine or of a kind node. The bridge, the loop devices and
   their device nodes are gone then. Run `up.sh` again.
 - More than one machine, and any real storage or network.
-- `nvkeOIDCAuth`. The deploy path turns it off: the provider reads the
-  kubeconfig Secret of a cluster, and with OIDC that kubeconfig needs the SPIRE
-  exec-auth program, which the image of the provider does not have.
 - Scenarios 4 to 7 and 9 in a workflow, and any workflow on arm64. The lane
   of [The run with no person](#the-run-with-no-person) runs the other five
   scenarios, on amd64.
