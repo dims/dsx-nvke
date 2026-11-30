@@ -1403,6 +1403,11 @@ func preferredControlPlaneVIP(backend nvke.Backend) string {
 		// as "do not configure kube-vip". initCluster skips the search when
 		// the preference is empty.
 		return ""
+	case nvke.BackendPodVM:
+		// None. The endpoint is the control plane Service of the pod VM
+		// provider, which the request names as controlPlaneEndpoint, and the
+		// controller takes no VIP together with it.
+		return ""
 	default:
 		panic(fmt.Sprintf("no preferred control-plane VIP for backend %q", backend))
 	}
