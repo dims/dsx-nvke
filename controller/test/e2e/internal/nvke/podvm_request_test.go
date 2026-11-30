@@ -5,12 +5,14 @@ package nvke
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 	"sigs.k8s.io/yaml"
 
@@ -178,6 +180,58 @@ func TestUnit_PodVMRequestRefusesWhatAPodVMClusterCannotHave(t *testing.T) {
 			tt.change(&spec)
 
 			_, err := BuildCreateRequest(spec)
+
+			require.ErrorContains(t, err, tt.want)
+		})
+	}
+}
+
+// TestUnit_PodVMNodePoolRequestIsThePoolOfTheCreateRequest holds the two paths
+// of a worker pool together: the pool that comes with the cluster and the pool
+// that a spec adds later. Both must name the site in the machine template,
+// because a pod VM cluster has no NicoCluster that names it.
+func TestUnit_PodVMNodePoolRequestIsThePoolOfTheCreateRequest(t *testing.T) {
+	t.Setenv("NKE_E2E_BUNDLE_SERVER_URL", "")
+
+	spec := podvmExampleSpec()
+	built, err := BuildCreateRequest(spec)
+	require.NoError(t, err)
+	require.NotNil(t, built.NodePools)
+	require.Len(t, *built.NodePools, 1)
+
+	clusterID := uuid.New()
+	req, err := PodVMNodePoolRequest(clusterID, built.Name, spec.SiteID, spec.VpcID, spec.Workers[0])
+	require.NoError(t, err)
+
+	require.Equal(t, nodePoolRequest(clusterID, (*built.NodePools)[0]), req)
+	require.Equal(t, clusterID, req.ClusterID)
+	require.Equal(t, "worker", req.Name)
+	require.Equal(t, 1, req.DesiredNodeCount)
+	require.False(t, req.ControlPlane)
+	require.Equal(t, spec.SiteID, podvmWorkerMachine(t, built)["siteID"])
+}
+
+func TestUnit_PodVMNodePoolRequestRefusesBadIdentifiers(t *testing.T) {
+	tests := []struct {
+		name   string
+		siteID string
+		vpcID  string
+		change func(*NodePoolSpec)
+		want   string
+	}{
+		{name: "a site that is no UUID", siteID: "site", want: "parsing Nico site ID"},
+		{name: "a VPC that is no UUID", vpcID: "vpc", want: "parsing Nico VPC ID"},
+		{name: "a pool with no subnet", change: func(pool *NodePoolSpec) { pool.SubnetIDs = nil }, want: "subnet"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			spec := podvmExampleSpec()
+			pool := spec.Workers[0]
+			if tt.change != nil {
+				tt.change(&pool)
+			}
+
+			_, err := PodVMNodePoolRequest(uuid.New(), podvmExampleName, cmp.Or(tt.siteID, spec.SiteID), cmp.Or(tt.vpcID, spec.VpcID), pool)
 
 			require.ErrorContains(t, err, tt.want)
 		})

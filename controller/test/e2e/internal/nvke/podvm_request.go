@@ -106,6 +106,27 @@ func buildPodVMWorkerPool(clusterName string, siteID, vpcID uuid.UUID, spec Node
 	return pool, nil
 }
 
+// PodVMNodePoolRequest builds a standalone create-node-pool request for a pod
+// VM cluster from spec, as NicoNodePoolRequest does for the container-backed
+// NICo topology. The pool is the one that buildPodVMWorkerPool makes for the
+// cluster-create path, with the site in its machine template, so a pool that
+// is added later has the shape of the pools that came with the cluster.
+func PodVMNodePoolRequest(clusterID uuid.UUID, clusterName, siteID, vpcID string, spec NodePoolSpec) (api.CreateNodePoolRequest, error) {
+	site, err := uuid.Parse(siteID)
+	if err != nil {
+		return api.CreateNodePoolRequest{}, fmt.Errorf("parsing Nico site ID %q: %w", siteID, err)
+	}
+	vpc, err := uuid.Parse(vpcID)
+	if err != nil {
+		return api.CreateNodePoolRequest{}, fmt.Errorf("parsing Nico VPC ID %q: %w", vpcID, err)
+	}
+	pool, err := buildPodVMWorkerPool(clusterName, site, vpc, spec)
+	if err != nil {
+		return api.CreateNodePoolRequest{}, err
+	}
+	return nodePoolRequest(clusterID, pool), nil
+}
+
 // buildPodVMControlPlaneConfig stamps the embedded control plane skeleton, a
 // PodVMMachineTemplate with the node image and the two volumes, with the
 // values of the spec. A value that the spec leaves empty keeps the value of
