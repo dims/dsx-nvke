@@ -12,6 +12,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/intstr"
 	"k8s.io/utils/ptr"
@@ -100,9 +101,9 @@ func TestClusterReconcilerMakesNoServiceWithNoField(t *testing.T) {
 	requireReadyCondition(t, updated.Status.Conditions, metav1.ConditionTrue, infrav1.ClusterSpecValidReason)
 }
 
-// The Service is the shared endpoint of the API servers. It selects the two
-// labels that the machine controller puts on a control plane pod, and it
-// carries what the caller gives for the load balancer.
+// The Service is the shared endpoint of the API servers. It selects three
+// labels that the machine controller puts on a control plane pod of this
+// cluster, and it carries what the caller gives for the load balancer.
 func TestClusterReconcilerMakesTheControlPlaneService(t *testing.T) {
 	tests := []struct {
 		name            string
@@ -142,8 +143,9 @@ func TestClusterReconcilerMakesTheControlPlaneService(t *testing.T) {
 			service := getService(t, k8sClient, testServiceName)
 			require.Equal(t, corev1.ServiceTypeLoadBalancer, service.Spec.Type)
 			require.Equal(t, map[string]string{
-				"cluster.x-k8s.io/cluster-name":  testClusterName,
-				"cluster.x-k8s.io/control-plane": "",
+				"cluster.x-k8s.io/cluster-name":                         testClusterName,
+				"cluster.x-k8s.io/control-plane":                        "",
+				"podvm.infrastructure.cluster.x-k8s.io/owner-namespace": testNamespace,
 			}, service.Spec.Selector)
 			require.Equal(t, []corev1.ServicePort{{
 				Name: "kube-apiserver", Protocol: corev1.ProtocolTCP, Port: 6443, TargetPort: intstr.FromInt32(6443),
@@ -321,6 +323,266 @@ func TestClusterReconcilerReportsAServiceOfAnotherOwner(t *testing.T) {
 			require.Equal(t, ctrl.Result{}, reconcileCluster(t, reconciler))
 			requireClusterGone(t, k8sClient)
 			require.Equal(t, before, getService(t, k8sClient, testServiceName))
+		})
+	}
+}
+
+// tenantCluster is one of two clusters that have the name of the tests in two
+// namespaces and share the pod namespace of the tests. Their address ranges
+// do not overlap and their machines have other names, so the provider takes
+// both.
+type tenantCluster struct {
+	namespace string
+	cidr      string
+	// addresses has one address of the range for each machine: two control
+	// plane machines and then one worker.
+	addresses [3]string
+}
+
+func twoClustersOfOneName() (tenantCluster, tenantCluster) {
+	return tenantCluster{
+		namespace: "tenant-a", cidr: "172.28.1.0/24",
+		addresses: [3]string{"172.28.1.1", "172.28.1.2", "172.28.1.3"},
+	}, tenantCluster{
+		namespace: "tenant-b", cidr: "172.28.2.0/24",
+		addresses: [3]string{"172.28.2.1", "172.28.2.2", "172.28.2.3"},
+	}
+}
+
+// infraCluster builds the PodVMCluster of the cluster, which a Cluster with
+// the name of the tests owns. A managed cluster asks for a control plane
+// Service. For each other cluster the caller brings the endpoint.
+func (c tenantCluster) infraCluster(managed bool) *infrav1.PodVMCluster {
+	infraCluster := newInfraClusterNamed(testClusterName, c.cidr)
+	infraCluster.Namespace = c.namespace
+	infraCluster.UID = types.UID("uid-" + c.namespace)
+	infraCluster.OwnerReferences = []metav1.OwnerReference{ownerCluster(testClusterName)}
+	if managed {
+		infraCluster.Spec.ControlPlaneService = &infrav1.ControlPlaneServiceSpec{}
+	}
+	return infraCluster
+}
+
+func (c tenantCluster) controlPlanePodNames() []string {
+	return []string{c.namespace + "-cp-0", c.namespace + "-cp-1"}
+}
+
+// pods builds the pods of the cluster the way the machine controller does:
+// two control plane pods and one worker pod.
+func (c tenantCluster) pods(t *testing.T, infraCluster *infrav1.PodVMCluster) []*corev1.Pod {
+	t.Helper()
+	names := append(c.controlPlanePodNames(), c.namespace+"-worker-0")
+	pods := make([]*corev1.Pod, 0, len(names))
+	for i, name := range names {
+		machine := newAllocatedInfraMachine(name, c.addresses[i])
+		machine.Namespace = c.namespace
+		owner := newOwnerMachineNamed(name)
+		owner.Namespace = c.namespace
+		if i == len(names)-1 {
+			delete(owner.Labels, clusterv1.MachineControlPlaneLabel)
+		}
+		pod, err := buildPod(machine, owner, infraCluster, resourceLabels(machine, owner))
+		require.NoError(t, err)
+		pods = append(pods, pod)
+	}
+	return pods
+}
+
+// selectedPods returns the names of the pods that a Service selects: the pods
+// of the namespace of the Service whose labels match its selector. The match
+// is the label selector code of Kubernetes.
+func selectedPods(t *testing.T, service *corev1.Service, pods []*corev1.Pod) []string {
+	t.Helper()
+	selector, err := labels.ValidatedSelectorFromSet(service.Spec.Selector)
+	require.NoError(t, err)
+	names := []string{}
+	for _, pod := range pods {
+		if pod.Namespace == service.Namespace && selector.Matches(labels.Set(pod.Labels)) {
+			names = append(names, pod.Name)
+		}
+	}
+	return names
+}
+
+func reconcileClusterIn(t *testing.T, reconciler *ClusterReconciler, namespace string) ctrl.Result {
+	t.Helper()
+	result, err := reconciler.Reconcile(context.Background(),
+		ctrl.Request{NamespacedName: types.NamespacedName{Namespace: namespace, Name: testClusterName}})
+	require.NoError(t, err)
+	return result
+}
+
+func getInfraClusterIn(t *testing.T, k8sClient client.Client, namespace string) *infrav1.PodVMCluster {
+	t.Helper()
+	infraCluster := &infrav1.PodVMCluster{}
+	require.NoError(t, k8sClient.Get(context.Background(),
+		client.ObjectKey{Namespace: namespace, Name: testClusterName}, infraCluster))
+	return infraCluster
+}
+
+// The name of a Cluster is unique only in its namespace, and two clusters of
+// one name can share a pod namespace. A control plane Service must then select
+// the control plane pods of its own cluster and no other pod. That also holds
+// when the other cluster brings its own endpoint and so has no Service whose
+// name could collide.
+func TestControlPlaneServiceSelectsOnlyThePodsOfItsOwnCluster(t *testing.T) {
+	tests := []struct {
+		name          string
+		firstManaged  bool
+		secondManaged bool
+	}{
+		{name: "both clusters ask for a control plane Service", firstManaged: true, secondManaged: true},
+		{name: "the second cluster brings its own endpoint", firstManaged: true},
+		{name: "the first cluster brings its own endpoint", secondManaged: true},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			first, second := twoClustersOfOneName()
+			firstCluster, secondCluster := first.infraCluster(test.firstManaged), second.infraCluster(test.secondManaged)
+			pods := append(first.pods(t, firstCluster), second.pods(t, secondCluster)...)
+
+			// The six pods are in one namespace, and each has the same name of
+			// the Cluster in its label.
+			for _, pod := range pods {
+				require.Equal(t, testPodNamespace, pod.Namespace)
+				require.Equal(t, testClusterName, pod.Labels[clusterv1.ClusterNameLabel])
+			}
+
+			key := client.ObjectKey{Namespace: testPodNamespace, Name: testServiceName}
+			if test.firstManaged {
+				service := buildControlPlaneService(firstCluster, ownerClusterName(firstCluster), key)
+				require.ElementsMatch(t, first.controlPlanePodNames(), selectedPods(t, service, pods))
+			}
+			if test.secondManaged {
+				service := buildControlPlaneService(secondCluster, ownerClusterName(secondCluster), key)
+				require.ElementsMatch(t, second.controlPlanePodNames(), selectedPods(t, service, pods))
+			}
+		})
+	}
+}
+
+// Two clusters of one name that both ask for a control plane Service need the
+// same Service name in a shared pod namespace. The cluster that makes the
+// Service first keeps it. The other one reports the conflict and waits, and it
+// makes its own Service when the first one is gone. At each moment the one
+// Service selects only the pods of the cluster that owns it.
+func TestClusterReconcilerGivesOneServiceNameToOneClusterAtATime(t *testing.T) {
+	first, second := twoClustersOfOneName()
+	firstCluster, secondCluster := first.infraCluster(true), second.infraCluster(true)
+	pods := append(first.pods(t, firstCluster), second.pods(t, secondCluster)...)
+	objects := []client.Object{newPodNamespace(), firstCluster, secondCluster}
+	for _, pod := range pods {
+		objects = append(objects, pod)
+	}
+	reconciler, k8sClient := newClusterReconcilerForTest(t, objects...)
+
+	// Each cluster gets its finalizer in the first run. The first cluster
+	// then makes the Service, and the second one finds it.
+	for _, namespace := range []string{first.namespace, second.namespace} {
+		require.Equal(t, ctrl.Result{RequeueAfter: retryNow}, reconcileClusterIn(t, reconciler, namespace))
+	}
+	reconcileClusterIn(t, reconciler, first.namespace)
+	require.Equal(t, ctrl.Result{RequeueAfter: retryAfter}, reconcileClusterIn(t, reconciler, second.namespace))
+
+	waiting := getInfraClusterIn(t, k8sClient, second.namespace)
+	require.Nil(t, waiting.Status.Initialization.Provisioned)
+	requireReadyCondition(t, waiting.Status.Conditions, metav1.ConditionFalse, infrav1.ControlPlaneServiceConflictReason)
+
+	services := listServices(t, k8sClient)
+	require.Len(t, services, 1)
+	require.Equal(t, string(firstCluster.UID), services[0].Labels[infrav1.OwnerUIDLabel])
+	require.ElementsMatch(t, first.controlPlanePodNames(), selectedPods(t, &services[0], pods))
+
+	// The first cluster is deleted, and its pods are still there. The delete
+	// takes the Service with it.
+	require.NoError(t, k8sClient.Delete(context.Background(), getInfraClusterIn(t, k8sClient, first.namespace)))
+	require.Equal(t, ctrl.Result{RequeueAfter: deleteRetry}, reconcileClusterIn(t, reconciler, first.namespace))
+	require.Equal(t, ctrl.Result{}, reconcileClusterIn(t, reconciler, first.namespace))
+	require.Empty(t, listServices(t, k8sClient))
+
+	// The second cluster looks again and makes its own Service.
+	reconcileClusterIn(t, reconciler, second.namespace)
+
+	services = listServices(t, k8sClient)
+	require.Len(t, services, 1)
+	require.Equal(t, string(secondCluster.UID), services[0].Labels[infrav1.OwnerUIDLabel])
+	require.ElementsMatch(t, second.controlPlanePodNames(), selectedPods(t, &services[0], pods))
+	requireReadyCondition(t, getInfraClusterIn(t, k8sClient, second.namespace).Status.Conditions,
+		metav1.ConditionFalse, infrav1.WaitingForLoadBalancerAddressReason)
+}
+
+// The selector decides which pods get the calls to the endpoint. A Service of
+// this cluster with another selector gets the selector of the provider at the
+// next reconcile, and nothing else of the Service changes.
+func TestClusterReconcilerSetsTheSelectorOfItsOwnService(t *testing.T) {
+	wantSelector := map[string]string{
+		clusterv1.ClusterNameLabel:         testClusterName,
+		clusterv1.MachineControlPlaneLabel: "",
+		infrav1.OwnerNamespaceLabel:        testNamespace,
+	}
+	tests := []struct {
+		name     string
+		selector map[string]string
+	}{
+		{
+			name: "the name of the Cluster and the control plane label alone",
+			selector: map[string]string{
+				clusterv1.ClusterNameLabel:         testClusterName,
+				clusterv1.MachineControlPlaneLabel: "",
+			},
+		},
+		{
+			name: "one more label",
+			selector: map[string]string{
+				clusterv1.ClusterNameLabel:         testClusterName,
+				clusterv1.MachineControlPlaneLabel: "",
+				infrav1.OwnerNamespaceLabel:        testNamespace,
+				"app":                              "other",
+			},
+		},
+		{
+			name: "the namespace of another cluster",
+			selector: map[string]string{
+				clusterv1.ClusterNameLabel:         testClusterName,
+				clusterv1.MachineControlPlaneLabel: "",
+				infrav1.OwnerNamespaceLabel:        "another-namespace",
+			},
+		},
+		{name: "no selector"},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			infraCluster := newInfraClusterWithService()
+			existing := buildControlPlaneService(infraCluster, testClusterName,
+				client.ObjectKey{Namespace: testPodNamespace, Name: testServiceName})
+			existing.Spec.Selector = test.selector
+			existing.Annotations = map[string]string{"lb.example.com/address": testServiceAddress}
+			existing.Finalizers = []string{"lb.example.com/cleanup"}
+			existing.Status.LoadBalancer.Ingress = []corev1.LoadBalancerIngress{{IP: testServiceAddress}}
+			reconciler, k8sClient := newClusterReconcilerForTest(t, newPodNamespace(), infraCluster, existing)
+			before := getService(t, k8sClient, testServiceName)
+
+			reconcileUntilTheServiceIsMade(t, reconciler)
+
+			service := getService(t, k8sClient, testServiceName)
+			require.Equal(t, wantSelector, service.Spec.Selector)
+			require.NotEqual(t, before.ResourceVersion, service.ResourceVersion)
+			want := before.DeepCopy()
+			want.Spec.Selector = wantSelector
+			want.ResourceVersion = service.ResourceVersion
+			require.Equal(t, want, service)
+
+			// The Service has an address, so the cluster is provisioned in the
+			// same run.
+			updated := getInfraCluster(t, k8sClient, testClusterName)
+			require.True(t, *updated.Status.Initialization.Provisioned)
+			requireReadyCondition(t, updated.Status.Conditions, metav1.ConditionTrue, infrav1.ClusterSpecValidReason)
+
+			// A Service with the selector of the provider gets no write.
+			require.Equal(t, ctrl.Result{}, reconcileCluster(t, reconciler))
+			require.Equal(t, service.ResourceVersion, getService(t, k8sClient, testServiceName).ResourceVersion)
 		})
 	}
 }

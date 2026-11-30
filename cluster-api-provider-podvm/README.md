@@ -135,9 +135,14 @@ of the API servers: one Service of the type `LoadBalancer` in the pod namespace.
 | Point | Value |
 |---|---|
 | Name | `<cluster-name>-control-plane`, from the name of the owner Cluster |
-| Selector | `cluster.x-k8s.io/cluster-name: <cluster-name>` and `cluster.x-k8s.io/control-plane: ""`, the two labels of a control plane pod |
+| Selector | `cluster.x-k8s.io/cluster-name: <cluster-name>`, `cluster.x-k8s.io/control-plane: ""` and `podvm.infrastructure.cluster.x-k8s.io/owner-namespace: <namespace>`, with the namespace of the `PodVMCluster`. A control plane pod of the cluster has these three labels |
 | Port | 6443, to port 6443 of the pod |
 | From the spec | `annotations`, `loadBalancerClass` and `externalTrafficPolicy` |
+
+The name of a Cluster is unique only in its namespace, and clusters of more
+than one namespace can share a pod namespace. So the selector has the
+namespace of the `PodVMCluster` too. The name alone would also select the
+control plane pods of a cluster with the same name in another namespace.
 
 The NVKE controller takes the endpoint from its own cluster request, so the
 address of the Service must be known before the request. Ask the load balancer
@@ -155,16 +160,24 @@ is false with one of these reasons:
 | `ControlPlaneServiceConflict` | A Service with that name exists and belongs to something else. The provider does not change it and does not delete it |
 | `WaitingForLoadBalancerAddress` | The Service exists, and the load balancer gave it no address yet |
 
+Two clusters with the same name that both ask for a control plane Service
+cannot share a pod namespace, because both need the same Service name. The
+cluster that makes the Service first keeps it. The other one waits with
+`ControlPlaneServiceConflict` and is not provisioned, and it makes its own
+Service when the first one is gone.
+
 `spec.controlPlaneService` cannot be added, removed or changed after the
-`PodVMCluster` exists. The provider makes a Service that is gone again, and it
-does not change a Service that exists.
+`PodVMCluster` exists. The provider makes a Service that is gone again. In a
+Service that exists, it sets the selector back to these three labels when the
+selector differs, and it changes nothing else.
 
 A finalizer holds a `PodVMCluster` with a control plane Service until that
 Service is gone. The provider deletes only the Service that carries its owner
 labels with the UID of the cluster.
 
 With no `spec.controlPlaneService` the provider makes no Service, and the caller
-brings the endpoint.
+brings the endpoint. A Service of the caller for the control plane pods needs
+the same three labels in its selector.
 
 ## What the machine controller does
 
@@ -243,8 +256,9 @@ This is the contract with the node image. The image side is in
 
 The pod has no token of the host cluster and no service links.
 
-The control plane Service selects the first two labels, so it is one shared
-endpoint for the API servers. Only a pod with a ready API server is behind it.
+The control plane Service selects the first two labels and the label with the
+namespace of the owner, so it is one shared endpoint for the API servers of
+one cluster. Only a pod with a ready API server is behind it.
 The provider makes that Service when the `PodVMCluster` asks for it, see
 [The control plane Service](#the-control-plane-service).
 
@@ -656,6 +670,10 @@ provider in the form of this page shows these:
   when the new pod had its node. No other row of that table ran in a cluster,
   and no second move of one machine. Their tests use a fake client, with no
   scheduler, no volume and no Cluster API controller.
+- Two clusters with the same name in one pod namespace, and a control plane
+  Service whose selector the provider sets back. Their tests use a fake
+  client, with no load balancer and no controller that fills the endpoints of
+  a Service.
 
 One restart of the container `node` in place ran, on arm64 with a guest that
 boots with ACPI. The container of a control plane node ended after a reboot in

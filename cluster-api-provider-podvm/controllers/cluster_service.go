@@ -7,6 +7,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"maps"
 	"strings"
 
 	corev1 "k8s.io/api/core/v1"
@@ -90,8 +91,10 @@ func (r *ClusterReconciler) ensureClusterFinalizer(ctx context.Context, infraClu
 }
 
 // reconcileControlPlaneService makes the Service of the control plane endpoint
-// and returns the address that the load balancer gave it. A specProblem is a
-// state that the Ready condition reports and that the cluster waits on.
+// and returns the address that the load balancer gave it. A Service of this
+// cluster that exists with another selector gets the selector of the provider
+// again, see ensureControlPlaneSelector. A specProblem is a state that the
+// Ready condition reports and that the cluster waits on.
 //
 // The Service is read directly from the API server. The cache holds only the
 // Services that carry the owner labels of the provider, so it cannot show a
@@ -139,6 +142,10 @@ func (r *ClusterReconciler) reconcileControlPlaneService(
 			reason:  infrav1.ControlPlaneServiceConflictReason,
 			message: fmt.Sprintf("Service %s exists and does not belong to this PodVMCluster", key),
 		}, nil
+	default:
+		if err := r.ensureControlPlaneSelector(ctx, infraCluster, clusterName, service, logger); err != nil {
+			return "", nil, err
+		}
 	}
 
 	address := loadBalancerAddress(service)
@@ -152,10 +159,56 @@ func (r *ClusterReconciler) reconcileControlPlaneService(
 	return address, nil, nil
 }
 
+// controlPlaneSelector returns the labels that the control plane Service of a
+// cluster selects: the name of the Cluster, the control plane label and the
+// namespace of the PodVMCluster. The machine controller puts all three on a
+// control plane pod.
+//
+// The name of a Cluster is unique only in its namespace, and clusters of more
+// than one namespace can share a pod namespace. So the name alone would also
+// select the control plane pods of a cluster with the same name in another
+// namespace. A pod carries the namespace of its PodVMMachine in the owner
+// namespace label, and a PodVMMachine is in the namespace of its PodVMCluster.
+//
+// The owner UID label is not in the selector. On a pod it holds the UID of
+// the PodVMMachine, and on the Service the UID of the PodVMCluster.
+func controlPlaneSelector(infraCluster *infrav1.PodVMCluster, clusterName string) map[string]string {
+	return map[string]string{
+		clusterv1.ClusterNameLabel:         clusterName,
+		clusterv1.MachineControlPlaneLabel: "",
+		infrav1.OwnerNamespaceLabel:        infraCluster.Namespace,
+	}
+}
+
+// ensureControlPlaneSelector gives a control plane Service of this cluster the
+// selector of controlPlaneSelector when it has another one. The selector
+// decides which pods get the calls to the endpoint, so the provider does not
+// leave another one in place. An example is a Service that selects the name of
+// the Cluster and the control plane label alone. The provider changes no other
+// field of a Service that exists.
+func (r *ClusterReconciler) ensureControlPlaneSelector(
+	ctx context.Context,
+	infraCluster *infrav1.PodVMCluster,
+	clusterName string,
+	service *corev1.Service,
+	logger *slog.Logger,
+) error {
+	selector := controlPlaneSelector(infraCluster, clusterName)
+	if maps.Equal(service.Spec.Selector, selector) {
+		return nil
+	}
+	patch := client.MergeFrom(service.DeepCopy())
+	service.Spec.Selector = selector
+	if err := r.client.Patch(ctx, service, patch); err != nil {
+		return fmt.Errorf("failed to set the selector of Service %s/%s: %w", service.Namespace, service.Name, err)
+	}
+	logger.Info("Set the selector of the control plane Service", "service", service.Name, "podNamespace", service.Namespace)
+	return nil
+}
+
 // buildControlPlaneService builds the Service of the control plane endpoint.
-// It selects the two labels that the machine controller puts on a control
-// plane pod, so only a control plane pod whose readiness probe passes is
-// behind it.
+// It selects the labels of controlPlaneSelector, so only a control plane pod
+// of this cluster whose readiness probe passes is behind it.
 func buildControlPlaneService(infraCluster *infrav1.PodVMCluster, clusterName string, key client.ObjectKey) *corev1.Service {
 	spec := infraCluster.Spec.ControlPlaneService
 
@@ -177,11 +230,8 @@ func buildControlPlaneService(infraCluster *infrav1.PodVMCluster, clusterName st
 			Annotations: annotations,
 		},
 		Spec: corev1.ServiceSpec{
-			Type: corev1.ServiceTypeLoadBalancer,
-			Selector: map[string]string{
-				clusterv1.ClusterNameLabel:         clusterName,
-				clusterv1.MachineControlPlaneLabel: "",
-			},
+			Type:     corev1.ServiceTypeLoadBalancer,
+			Selector: controlPlaneSelector(infraCluster, clusterName),
 			Ports: []corev1.ServicePort{{
 				Name:       apiServerPortName,
 				Protocol:   corev1.ProtocolTCP,

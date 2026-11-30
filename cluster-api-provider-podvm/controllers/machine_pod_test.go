@@ -105,7 +105,8 @@ func TestMachineReconcilerMakesThePodOfTheContract(t *testing.T) {
 		"k8s.v1.cni.cncf.io/networks": `[{"name":"nodenet","namespace":"test-pods","ips":["172.28.1.1/16"],"mac":"02:00:ac:1c:01:01"}]`,
 	}, pod.Annotations)
 
-	// The labels. A Service of the caller selects the first two.
+	// The labels. The control plane Service selects the name of the Cluster,
+	// the control plane label and the namespace of the owner.
 	require.Equal(t, map[string]string{
 		"cluster.x-k8s.io/cluster-name":                         testClusterName,
 		"cluster.x-k8s.io/control-plane":                        "",
