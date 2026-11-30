@@ -128,6 +128,17 @@ func (r *MachineReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		// Keep this at 1. Two workers can both read the used addresses before
 		// either one writes, and both then give the same address to their
 		// machines. No write fails, because each one goes to another object.
+		//
+		// So the allocation of addresses depends on this one worker and on
+		// leader election. A second manager with no leader election is a
+		// second worker. The flag --leader-elect is off by default, and the
+		// Deployment of config/manager sets it.
+		//
+		// The one worker has a cost. It serves the machines of all clusters,
+		// and it also looks at the Node of a new cluster for each machine
+		// with no node reference, for at most tenantAPITimeout each time. A
+		// new cluster that does not answer holds each other machine for that
+		// time.
 		WithOptions(controller.Options{MaxConcurrentReconciles: 1}).
 		Named("podvm-machine").
 		Complete(r)

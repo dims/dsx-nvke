@@ -149,6 +149,11 @@ address of the Service must be known before the request. Ask the load balancer
 for a fixed address in `annotations`, and give the same address to the NVKE
 controller as `controlPlaneEndpoint.external.host`.
 
+So the address is set in two places, in the request to NVKE and in the
+Service of the provider, and the caller keeps the two equal. The provider
+does not compare them. The port in the request is 6443, the port of the
+Service.
+
 The cluster is not provisioned before the Service has an address, because the
 first node of the cluster needs the endpoint. Until then the `Ready` condition
 is false with one of these reasons:
@@ -662,6 +667,24 @@ A machine that needs an address shows `PodNamespaceNotFound`,
 - It does not build the node image. The image must meet the pod contract above,
   as the image of `node-image/` does.
 
+## Availability
+
+The provider gives no guarantee for the quorum of a control plane.
+
+- **The spread over host nodes is a preference.** The pods of one cluster
+  prefer different host nodes, see [Placement](#placement). The provider
+  sets that rule on each pod and does nothing more. After a rollout or a
+  move, two control plane nodes of a cluster can run on one host node, and
+  the loss of that host node then costs the quorum of etcd. The provider has
+  no signal for that state: no condition, no event and no metric of the
+  provider says that two control plane nodes share a host node. Nothing
+  moves a node back.
+- **Three nodes on one machine show the lifecycle.** The test clusters ran
+  their three control plane nodes on one machine. Such a run shows a create,
+  a rollout and a replace. It does not show the loss of a host.
+- **Etcd volumes on one disk share the disk.** They share its sync time, see
+  [The block volumes](#the-block-volumes), and they share its failure.
+
 ## Limits
 
 Each limit is read from the code and is not tested.
@@ -673,7 +696,11 @@ Each limit is read from the code and is not tested.
   wait is there for the address. A virtual machine that still runs must not
   share its address with a new machine. So the delete needs an operator, who
   makes sure that the virtual machine does not run and then removes the pod
-  from the API.
+  from the API. Do not take the finalizer off the `PodVMMachine` before
+  that. The guest can still run on the host node that does not answer, with
+  the address of the machine and as its member of etcd. Nothing in the
+  provider and nothing in NVKE fences a guest. Today only a person can, on
+  the host node: stop the virtual machine there, or turn the host node off.
 - **The record of an address is only in the status.** `status.address` of a
   `PodVMMachine` is the one record of its address. A restore of the objects
   from a backup, and a move of the objects to another cluster, give each
@@ -694,6 +721,14 @@ Each limit is read from the code and is not tested.
   whether a guest wrote to a claim. So from the record on a claim that is
   gone is lost state, also for a pod that never started, and the machine
   needs a replace for a volume that was empty. A unit test shows this one.
+- **One worker serves the machines of all clusters.** The allocation of
+  addresses depends on one worker and on leader election, see
+  [When a machine is ready](#when-a-machine-is-ready). The same worker looks
+  at the Node of the new cluster for each machine whose pod runs and whose
+  Machine has no node reference yet, for at most 5 seconds each time, see
+  [How the Node gets its provider ID](#how-the-node-gets-its-provider-id).
+  So a machine waits behind the machines before it, and a new cluster that
+  does not answer holds each other machine for that time.
 - **The message does not carry the state of the container.** A container that
   starts again and again shows as `WaitingForNodeAgent`. A pod that cannot
   pull its image shows as `WaitingForPod`. The cause needs a look at the pod.
