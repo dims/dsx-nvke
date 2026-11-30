@@ -746,7 +746,7 @@ machine_facts_summary() {
 
 collect_diagnostics() {
   local -a host=(kubectl --context "kind-${KIND_CLUSTER_NAME}")
-  local pod name node namespace tenant token secret
+  local pod name node namespace tenant token secret api_up=false
   mkdir -p "${STATE_DIR}"
   capture docker-ps.txt docker ps --all --no-trunc
   capture docker-networks.txt docker network ls
@@ -823,7 +823,13 @@ collect_diagnostics() {
       capture tenant-pods.txt kubectl --kubeconfig "${CLUSTER_KUBECONFIG}" get pods -A -o wide
       capture tenant-events.txt kubectl --kubeconfig "${CLUSTER_KUBECONFIG}" get events -A --sort-by=.lastTimestamp
     fi
-    if [[ -n "${API}" && -n "${TOKEN}" ]]; then
+    # What the API of NVKE says. A spec can have ended the port forward.
+    if restore_port_forward; then
+      api_up=true
+    elif [[ -n "${API}" ]]; then
+      log "WARNING: the port forward to the API did not start again: the diagnostics have no answer of the API"
+    fi
+    if [[ "${api_up}" == true && -n "${TOKEN}" ]]; then
       api "${API}/api/clusters" >"${STATE_DIR}/api-clusters.json" 2>&1
       api "${API}/api/nodes?clusterName=${CLUSTER}" >"${STATE_DIR}/api-nodes.json" 2>&1
     fi
@@ -853,7 +859,7 @@ collect_diagnostics() {
         capture "tenants/${name}-events.txt" kubectl --kubeconfig "${tenant}" get events -A --sort-by=.lastTimestamp
       fi
       # With a token of its own: the token of the scenarios lasts one hour.
-      if [[ -n "${API}" ]] && token="$(timeout 30 "${host[@]}" -n nke-clients create token nke-client --audience https://nke.tilt.local 2>/dev/null)"; then
+      if [[ "${api_up}" == true ]] && token="$(timeout 30 "${host[@]}" -n nke-clients create token nke-client --audience https://nke.tilt.local 2>/dev/null)"; then
         curl -sS --max-time 30 -H "Authorization: Bearer ${token}" "${API}/api/nodes?clusterName=${name}" \
           >"${STATE_DIR}/tenants/${name}-api-nodes.json" 2>&1
       fi
@@ -1667,6 +1673,32 @@ start_port_forward() {
   done
   [[ -n "${API_PORT}" ]] || { tail -n 5 "${out}" >&2; fail "the port forward to service/nvke-controller did not start"; }
   API="http://localhost:${API_PORT}"
+}
+
+# The port forward, for the diagnostics: the API answers on its address, or
+# the port forward starts again on the same local port, so the address stays.
+# kubectl forwards to one pod of the Service. When a spec restarts the NVKE
+# controller, as the brownfield OIDC specs do, that pod goes: kubectl gives
+# its next caller an empty reply and then ends. No step looks at the port
+# forward while the specs run. A run that had no port forward gets none here,
+# and a port forward that does not start again does not end the run.
+restore_port_forward() {
+  local _
+  [[ -n "${API_PORT}" ]] || return 1
+  # Any answer of the API will do, so no token and no status.
+  curl -s -o /dev/null --max-time 5 "${API}/healthz" && return 0
+  stop_port_forward
+  mkdir -p "${PRIVATE_DIR}"
+  kubectl --context "kind-${KIND_CLUSTER_NAME}" -n nvke-controller port-forward --address 127.0.0.1 \
+    service/nvke-controller "${API_PORT}:8080" >>"${STATE_DIR}/port-forward.log" 2>&1 &
+  PORT_FORWARD_PID=$!
+  echo "${PORT_FORWARD_PID}" >"${PORT_FORWARD_PID_FILE}"
+  for _ in $(seq 1 20); do
+    curl -s -o /dev/null --max-time 2 "${API}/healthz" && return 0
+    kill -0 "${PORT_FORWARD_PID}" 2>/dev/null || return 1
+    sleep 1
+  done
+  return 1
 }
 
 api_answers() {
