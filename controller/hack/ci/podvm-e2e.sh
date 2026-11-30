@@ -190,6 +190,7 @@ run_step() {
     STEP_LIMIT="the limit of the whole run, ${RUN_LIMIT_MINUTES} min"
   fi
   ((SECONDS < RUN_DEADLINE)) || fail "the run reached ${STEP_LIMIT} before this step"
+  rm -f "${STATE_DIR}/step-log.txt"
   log "step ${name}: start, limit ${minutes} min"
   "${fn}"
   elapsed=$((SECONDS - started))
@@ -211,14 +212,16 @@ limited() {
 }
 
 # run_logged FILE COMMAND...: the same, with the output in a file of the
-# diagnostics. The end of the file goes to the log when the command fails.
+# diagnostics. When the step fails, the end of that file goes to the job log,
+# after the redaction: print_failure_digest reads the name that this leaves.
 run_logged() {
   local file="${STATE_DIR}/$1" rc=0
   shift
+  printf '%s\n' "${file}" >"${STATE_DIR}/step-log.txt"
+  printf '=== %s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*" >>"${file}"
   limited "$@" >>"${file}" 2>&1 || rc=$?
   if ((rc != 0)); then
-    tail -n 60 "${file}" >&2
-    fail "$1 ended with exit code ${rc}; its output is in ${file}"
+    fail "$1 ended with exit code ${rc}; the end of its output is below, and all of it is in ${file}"
   fi
 }
 
@@ -365,9 +368,141 @@ stop_state_monitor() {
   STATE_MONITOR_PID=""
 }
 
+# digest TITLE FILE LINES [PATTERN]: the last lines of a file of the
+# diagnostics in the job log, all of them or those that match the pattern.
+digest() {
+  local title="$1" file="${STATE_DIR}/$2" lines="$3" pattern="${4:-}"
+  [[ -s "${file}" ]] || return 0
+  printf '[podvm-e2e] ---- %s (%s)\n' "${title}" "$2"
+  # Long lines are cut, so that one line of JSON does not fill the job log.
+  if [[ -n "${pattern}" ]]; then
+    grep -E -i "${pattern}" "${file}" | tail -n "${lines}" | cut -c1-600
+  else
+    tail -n "${lines}" "${file}" | cut -c1-600
+  fi
+}
+
+# One try on a runner costs minutes, so the job log itself must say why a run
+# failed, with no download of the upload. This runs after the redaction and
+# reads only files of the state directory, so each line went through it.
+print_failure_digest() {
+  local step_log
+  printf '[podvm-e2e] ==== what the diagnostics say about the failure\n'
+  if [[ -s "${STATE_DIR}/step-log.txt" ]]; then
+    step_log="$(cat "${STATE_DIR}/step-log.txt")"
+    digest "the end of the output of the step" "${step_log#"${STATE_DIR}"/}" 80
+  fi
+  digest "pods of the host cluster that do not run" host-pods-not-running.txt 30
+  digest "what Kubernetes says about them" host-pods-not-running-describe.txt 60 'Warning|Failed|Error|BackOff|Unhealthy|FailedScheduling|FailedMount|^Name:|State:|Reason:|Message:'
+  digest "the last events of the host cluster that are not Normal" host-events.txt 25 'Warning|Failed|Error|BackOff'
+  digest "the machines of Cluster API" machines.txt 20
+  digest "the reason of the provider for each machine" podvmmachine-reasons.txt 12
+  digest "the control plane pods, claims and Service" control-plane-pods.txt 20
+  digest "the nodes of the tenant cluster" tenant-nodes.txt 12
+  digest "the nodes as NVKE has them" api-nodes.json 5
+  digest "errors of the NVKE controller" nvke-controller.log 25 'error|fail'
+  digest "errors of the provider" podvm-provider.log 15 'error|fail'
+  digest "errors of CAPNICo" capnico-controller.log 15 'error|fail'
+  digest "the end of the log of the simulator" nico-sim.log 20
+  digest "Kata on the first kind worker" "kata/${KIND_CLUSTER_NAME}-worker.txt" 25 'error|fail|warn|kernel|image|hypervisor'
+  printf '[podvm-e2e] ==== end of the diagnostics of the failure, all of them are in %s\n' "${STATE_DIR}"
+}
+
+# What the machine and the Docker daemon are, at the start of the run, for a
+# failure in a later step: a CI runner is a container with its own /dev and
+# its own set of capabilities, and its Docker daemon can be another container.
+# All of it goes to machine-facts.txt. machine_facts_summary prints the part
+# that decided each failure so far.
+record_machine_facts() {
+  local out="${STATE_DIR}/machine-facts.txt" busybox
+  busybox="$(dockerhub_image busybox:1.36)"
+  {
+    echo "=== $(date -u +%Y-%m-%dT%H:%M:%SZ) kernel"
+    uname -a
+    cat /proc/version_signature 2>/dev/null
+    echo "=== identity: id, USER, LOGNAME, HOME, the group docker"
+    id
+    echo "USER=${USER:-<unset>} LOGNAME=${LOGNAME:-<unset>} HOME=${HOME:-<unset>}"
+    getent group docker
+    echo "=== container: /.dockerenv, the environment of Kubernetes, systemd-detect-virt, the cgroup of process 1"
+    ls -l /.dockerenv /run/.containerenv 2>&1
+    echo "KUBERNETES_SERVICE_HOST=${KUBERNETES_SERVICE_HOST:-<unset>}"
+    systemd-detect-virt 2>&1
+    cat /proc/1/cgroup
+    echo "=== capabilities of this process"
+    grep -E '^(Cap|NoNewPrivs|Seccomp)' /proc/self/status
+    command -v capsh >/dev/null 2>&1 && capsh --decode="$(awk '/^CapEff/ {print $2}' /proc/self/status)"
+    echo "=== capabilities of root through sudo"
+    as_root grep -E '^(Cap|NoNewPrivs|Seccomp)' /proc/self/status
+    command -v capsh >/dev/null 2>&1 && capsh --decode="$(as_root cat /proc/self/status | awk '/^CapEff/ {print $2}')"
+    echo "=== cgroup: the file system of /sys/fs/cgroup and the cgroup of this process"
+    stat -fc %T /sys/fs/cgroup
+    cat /proc/self/cgroup
+    echo "=== resources"
+    nproc
+    free -m
+    df -h "${WORK_DIR}" /tmp /var/lib/docker 2>&1
+    ulimit -a
+    echo "=== sysctl values that the run needs or sets"
+    sysctl fs.inotify.max_user_instances fs.inotify.max_user_watches net.ipv4.ip_forward \
+      net.bridge.bridge-nf-call-iptables kernel.pid_max vm.max_map_count 2>&1
+    echo "=== kernel modules: all of /sys/module that matter here, then lsmod"
+    for module in kvm kvm_intel kvm_amd vhost vhost_net vhost_vsock openvswitch loop overlay br_netfilter bridge veth \
+      nf_tables ip_tables geneve vxlan tun; do
+      if [[ -e "/sys/module/${module}" ]]; then echo "${module}: there"; else echo "${module}: not in /sys/module"; fi
+    done
+    lsmod 2>&1
+    echo "=== /lib/modules of this host"
+    ls -l /lib/modules 2>&1
+    echo "=== /dev of this host: its file system, then its entries"
+    awk '$2 == "/dev" {print}' /proc/mounts
+    ls -l /dev
+    echo "=== loop devices: those of the kernel, then those that are attached"
+    find /sys/block -maxdepth 1 -name 'loop*' | wc -l
+    losetup --list --output NAME,BACK-FILE,DIO,AUTOCLEAR 2>&1
+    echo "=== mount table"
+    cat /proc/self/mountinfo
+    echo "=== docker version and info"
+    docker version 2>&1
+    docker info 2>&1
+    echo "=== the side of the Docker daemon, from a privileged container with its root file system: process 1,"
+    echo "=== the system, /etc/mke2fs.conf, /lib/modules, and kvm, vhost and loop in /dev with its file system"
+    # shellcheck disable=SC2016  # the shell of the container expands these
+    timeout 120 docker run --rm --privileged -v /:/daemon:ro "${busybox}" sh -c '
+      echo "process 1 of the daemon side: $(tr "\0" " " </daemon/proc/1/cmdline)"
+      head -n 3 /daemon/etc/os-release
+      ls -ld /daemon/etc/mke2fs.conf 2>&1
+      ls -l /daemon/lib/modules 2>&1
+      awk "\$2 == \"/daemon/dev\" {print}" /proc/mounts
+      ls -l /daemon/dev | grep -E "kvm|vhost|loop|^total"
+      ls /daemon/var/run/docker.sock /daemon/run/docker.sock 2>&1' 2>&1
+  } >"${out}" 2>&1
+  machine_facts_summary
+}
+
+# has_capability HEX NUMBER: the bit of that capability is in the set.
+has_capability() { (((16#$1 >> $2) & 1)); }
+
+machine_facts_summary() {
+  local cap capabilities="" name number
+  cap="$(as_root cat /proc/self/status 2>/dev/null | awk '/^CapEff/ {print $2}')" || cap=""
+  if [[ -n "${cap}" ]]; then
+    for name in net_admin:12 sys_module:16 sys_admin:21 mknod:27; do
+      number="${name#*:}"
+      if has_capability "${cap}" "${number}"; then capabilities+=" ${name%%:*}"; else capabilities+=" NO-${name%%:*}"; fi
+    done
+  fi
+  log "machine facts are in ${STATE_DIR}/machine-facts.txt. In short:"
+  log "  kernel $(uname -r), cgroup $(stat -fc %T /sys/fs/cgroup 2>/dev/null), in a container: $([[ -f /.dockerenv || -n "${KUBERNETES_SERVICE_HOST:-}" ]] && echo yes || echo "no sign of one")"
+  log "  root through sudo has CapEff ${cap:-unknown}:${capabilities:- unknown}"
+  log "  /dev is a $(awk '$2 == "/dev" {print $3; exit}' /proc/mounts) with $(find /dev -maxdepth 1 -name 'loop[0-9]*' | wc -l) loop nodes, the kernel has $(find /sys/block -maxdepth 1 -name 'loop*' | wc -l) loop devices, $(losetup --list --noheadings 2>/dev/null | wc -l) attached"
+  log "  Docker $(docker info --format '{{.ServerVersion}}, storage {{.Driver}}, cgroup driver {{.CgroupDriver}}, runtime {{.DefaultRuntime}}, root {{.DockerRootDir}}' 2>/dev/null)"
+  log "  $(grep -m 1 '^process 1 of the daemon side' "${STATE_DIR}/machine-facts.txt" 2>/dev/null || echo 'the side of the Docker daemon: no answer of the probe container')"
+}
+
 collect_diagnostics() {
   local -a host=(kubectl --context "kind-${KIND_CLUSTER_NAME}")
-  local pod name
+  local pod name node namespace
   mkdir -p "${STATE_DIR}"
   capture docker-ps.txt docker ps --all --no-trunc
   capture docker-networks.txt docker network ls
@@ -386,17 +521,30 @@ collect_diagnostics() {
     kind get clusters 2>/dev/null | grep -Fxq "${KIND_CLUSTER_NAME}" &&
     timeout 30 "${host[@]}" cluster-info >/dev/null 2>&1; then
     capture host-nodes.txt "${host[@]}" get nodes -o wide
+    capture host-nodes-describe.txt "${host[@]}" describe nodes
     capture host-pods.txt "${host[@]}" get pods -A -o wide
+    # The pods that do not run, and what Kubernetes says about each.
+    capture host-pods-not-running.txt "${host[@]}" get pods -A -o wide --field-selector=status.phase!=Running,status.phase!=Succeeded
+    while read -r namespace name; do
+      [[ -n "${name}" ]] || continue
+      timeout 60 "${host[@]}" -n "${namespace}" describe pod "${name}" >>"${STATE_DIR}/host-pods-not-running-describe.txt" 2>&1
+    done < <(timeout 30 "${host[@]}" get pods -A --field-selector=status.phase!=Running,status.phase!=Succeeded \
+      -o jsonpath='{range .items[*]}{.metadata.namespace} {.metadata.name}{"\n"}{end}' 2>/dev/null)
     capture host-events.txt "${host[@]}" get events -A --sort-by=.lastTimestamp
     capture host-volumes.txt "${host[@]}" get pv,pvc -A -o wide
     capture helm-list.txt helm --kube-context "kind-${KIND_CLUSTER_NAME}" list --all-namespaces --all
-    capture nvke-controller.log "${host[@]}" -n nvke-controller logs deployment/nvke-controller --all-containers --tail=-1
-    capture podvm-provider.log "${host[@]}" -n podvm-system logs deployment/podvm-controller-manager --all-containers --tail=-1
-    capture capnico-controller.log "${host[@]}" -n capnico-system logs deployment/controller-manager --all-containers --tail=-1
-    capture capi-controller.log "${host[@]}" -n capi-system logs deployment/capi-controller-manager --all-containers --tail=-1
-    capture capi-kubeadm-bootstrap-controller.log "${host[@]}" -n capi-kubeadm-bootstrap-system logs deployment/capi-kubeadm-bootstrap-controller-manager --all-containers --tail=-1
-    # README.md names these logs for a volume that does not come.
-    capture local-static-provisioner.log "${host[@]}" -n local-static-provisioner logs --selector app.kubernetes.io/instance=local-static-provisioner --all-containers --prefix --tail=-1 --max-log-requests 20
+    capture nvke-controller.log "${host[@]}" -n nvke-controller logs deployment/nvke-controller --all-containers --timestamps --tail=-1
+    capture podvm-provider.log "${host[@]}" -n podvm-system logs deployment/podvm-controller-manager --all-containers --timestamps --tail=-1
+    capture capnico-controller.log "${host[@]}" -n capnico-system logs deployment/controller-manager --all-containers --timestamps --tail=-1
+    capture capi-controller.log "${host[@]}" -n capi-system logs deployment/capi-controller-manager --all-containers --timestamps --tail=-1
+    capture capi-kubeadm-bootstrap-controller.log "${host[@]}" -n capi-kubeadm-bootstrap-system logs deployment/capi-kubeadm-bootstrap-controller-manager --all-containers --timestamps --tail=-1
+    # README.md names these logs for a volume that does not come. The pods
+    # write nothing in a run with no fault.
+    capture local-static-provisioner.log "${host[@]}" -n local-static-provisioner logs --selector app.kubernetes.io/instance=local-static-provisioner --all-containers --prefix --timestamps --tail=-1 --max-log-requests 20
+    capture kata-deploy.log "${host[@]}" -n kube-system logs --selector name=kata-deploy --all-containers --prefix --timestamps --tail=-1 --max-log-requests 20
+    capture multus.log "${host[@]}" -n kube-system logs daemonset/kube-multus-ds --all-containers --prefix --timestamps --tail=-1
+    capture metallb.log "${host[@]}" -n metallb-system logs --selector app.kubernetes.io/name=metallb --all-containers --prefix --timestamps --tail=200 --max-log-requests 20
+    capture machines.txt "${host[@]}" get clusters,machinedeployments,machinesets,machines -A -o wide
     capture capi-resources.yaml "${host[@]}" get clusters,machinedeployments,machinesets,machines,kubeadmconfigs -A -o yaml
     capture capi-describe.txt "${host[@]}" describe clusters,machinedeployments,machines -A
     capture provider-resources.yaml "${host[@]}" get podvmclusters,podvmmachines,podvmmachinetemplates,nicomachines,nicomachinetemplates -A -o yaml
@@ -410,8 +558,20 @@ collect_diagnostics() {
     while IFS= read -r pod; do
       [[ -n "${pod}" ]] || continue
       name="${pod#pod/}"
-      capture "control-plane-pods/${name}.log" "${host[@]}" -n "${POD_NAMESPACE}" logs "${name}" --all-containers --tail=-1
-      capture "control-plane-pods/${name}-journal.txt" "${host[@]}" -n "${POD_NAMESPACE}" exec "${name}" -- journalctl --no-pager --lines 3000
+      capture "control-plane-pods/${name}.log" "${host[@]}" -n "${POD_NAMESPACE}" logs "${name}" --all-containers --timestamps --tail=-1
+      capture "control-plane-pods/${name}-previous.log" "${host[@]}" -n "${POD_NAMESPACE}" logs "${name}" --all-containers --timestamps --previous --tail=-1
+      # The journal has the node agent, kubeadm through it, the kubelet,
+      # containerd, the SPIRE agent and the bootstrap program of the image.
+      capture "control-plane-pods/${name}-journal.txt" "${host[@]}" -n "${POD_NAMESPACE}" exec "${name}" -- journalctl --no-pager --output short-iso --lines 20000
+      capture "control-plane-pods/${name}-state.txt" "${host[@]}" -n "${POD_NAMESPACE}" exec "${name}" -- sh -c '
+        echo "=== cloud-init status"; cat /var/lib/nico-containers/cloud-init/status 2>&1
+        echo "=== the markers of the bootstrap program"; ls -l /var/lib/podvm/bootstrap 2>&1; cat /var/lib/podvm/bootstrap/commands 2>&1
+        echo "=== the control plane endpoint gate"; cat /var/lib/nvke/control-plane-endpoint.gate 2>&1
+        echo "=== units that failed"; systemctl --no-pager --failed 2>&1
+        echo "=== units of the node"; systemctl --no-pager --no-legend list-units "nvke-agent*" "spire-agent*" "podvm-*" kubelet containerd 2>&1
+        echo "=== containers"; crictl --runtime-endpoint unix:///run/containerd/containerd.sock ps -a 2>&1
+        echo "=== addresses and routes"; ip -brief address 2>&1; ip route 2>&1
+        echo "=== block devices and mounts"; lsblk 2>&1; df -h /var /var/lib/etcd 2>&1'
     done < <(timeout 30 "${host[@]}" -n "${POD_NAMESPACE}" get pods -o name 2>/dev/null)
     if [[ -s "${CLUSTER_KUBECONFIG}" ]]; then
       capture tenant-nodes.txt kubectl --kubeconfig "${CLUSTER_KUBECONFIG}" get nodes -o wide
@@ -422,6 +582,26 @@ collect_diagnostics() {
       api "${API}/api/clusters" >"${STATE_DIR}/api-clusters.json" 2>&1
       api "${API}/api/nodes?clusterName=${CLUSTER}" >"${STATE_DIR}/api-nodes.json" 2>&1
     fi
+    # Kata in each kind node: the files of the guest, the configuration of
+    # the runtime class, what the runtime says about itself, and the pods and
+    # containers of the node. The journal of the node, with containerd, the
+    # kubelet, the shim of Kata and its hypervisor, is in the logs of kind.
+    mkdir -p "${STATE_DIR}/kata"
+    for node in $(kind get nodes --name "${KIND_CLUSTER_NAME}" 2>/dev/null); do
+      # shellcheck disable=SC2016  # the shell of the node expands these
+      capture "kata/${node}.txt" docker exec "${node}" sh -c '
+        echo "=== guest files"; ls -l /opt/kata-podvm /opt/kata/share/kata-containers 2>&1
+        echo "=== devices"; ls -l /dev/kvm /dev/vhost-vsock /dev/vhost-net 2>&1; ls /dev | grep -c "^loop"
+        echo "=== runtime handlers of containerd"; grep -n -A4 -i "kata" /etc/containerd/config.toml 2>&1; ls -l /etc/containerd/conf.d /etc/containerd/config.toml.d 2>&1
+        for file in $(find /opt/kata/share/defaults/kata-containers /etc/kata-containers -name "*.toml" 2>/dev/null | grep -E "podvm|clh-runtime-rs" | head -n 12); do
+          echo "=== ${file}"; grep -v -E "^[[:space:]]*(#|$)" "${file}"
+        done
+        echo "=== kata-ctl env"; /opt/kata/bin/kata-ctl env 2>&1 | head -n 120
+        echo "=== pods and containers of the node"; crictl pods 2>&1; crictl ps -a 2>&1
+        echo "=== processes of Kata"; ps -eo pid,etimes,rss,args 2>&1 | grep -E "cloud-hypervisor|containerd-shim-kata|qemu-system" | grep -v grep | cut -c1-300
+        echo "=== loop devices and the links of the volumes"; ls -l /mnt/podvm-disks 2>&1
+        echo "=== the journal of Kata and the hypervisor, last 300 lines"; journalctl --no-pager --output short-iso -t kata -t containerd-shim-kata-v2 -t cloud-hypervisor --lines 300 2>&1'
+    done
     timeout 300 kind export logs --name "${KIND_CLUSTER_NAME}" "${STATE_DIR}/kind-logs" >/dev/null 2>&1
   fi
   return 0
@@ -537,6 +717,10 @@ finish() {
     [[ -e "${STATE_DIR}/failure.txt" ]] || echo "the redaction of the diagnostics failed" >"${STATE_DIR}/failure.txt"
     ((rc == 0)) && rc=1
   fi
+  # Only what passed the redaction goes to the job log.
+  if ((rc != 0)) && [[ -f "${DIAGNOSTICS_MARKER}" ]]; then
+    print_failure_digest
+  fi
 
   if [[ -n "${KEEP}" ]]; then
     log "NKE_E2E_KEEP set: leaving the kind cluster ${KIND_CLUSTER_NAME}, the simulator and the port forward (${API:-none})"
@@ -633,6 +817,8 @@ check_guest_image_build_host() {
 # README.md, "What the machine needs".
 step_machine_check() {
   local command docker_version busybox
+  # With "|| true" no command of it ends the run: it only writes down.
+  record_machine_facts || true
   for command in clusterctl curl docker git go helm jq kind kubectl losetup make python3 sed tar timeout zstd; do
     require_command "${command}"
   done
