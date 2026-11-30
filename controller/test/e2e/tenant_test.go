@@ -599,6 +599,7 @@ var _ = DescribeTableSubtree("NVKE with backend", withNicoVMSReleaseEntries(
 			etcdEncryption: true,
 			// What no other entry checks, and what only this backend has.
 			podTrafficAfterCreate: true, podvmPlacement: true,
+			podvmLostPod: true,
 		},
 	}),
 	// The only entry that runs on hardware, and so the only one needing
@@ -861,6 +862,9 @@ func tenantSubtree(resolve managementResolver) func(spec testSpec) {
 			}
 			if spec.validate.reboot {
 				validateLabelReboot(&test)
+			}
+			if spec.validate.podvmLostPod {
+				validatePodVMLostPod(&test)
 			}
 			if spec.validate.upgrade {
 				validateK8sUpgrade(&test, spec.validate.upgradeTo)
@@ -1236,6 +1240,9 @@ type validations struct {
 	// control plane endpoint and the spread of the control plane pods of a
 	// cluster of the podvm backend.
 	podvmPlacement bool
+	// podvmLostPod deletes the pod of one control plane node of a cluster of
+	// the podvm backend and waits for the provider to make it again.
+	podvmLostPod bool
 }
 
 // managementCluster is the cluster the controller runs on, which a tenant test reaches
