@@ -588,12 +588,46 @@ the machine:
 ## The run with no person
 
 `controller/hack/ci/podvm-e2e.sh` runs sections 1 to 7 of this page and
-scenarios 1, 2, 3, 8 and 10 of the scenarios page with no person, and then
+scenarios 1, 2, 3, 8 and 10 of the scenarios page with no person. Then it runs
+specs of [`controller/test/e2e`](../../test/e2e/README.md#the-podvm-backend),
+the suite of the other E2E lanes, on the same host cluster, and then
 `down.sh`. From the repository root:
 
 ```bash
 make test-e2e-podvm-ci
 ```
+
+The specs are those of the entry `podvm` of that suite and the three health
+specs of the NVKE controller. The entry makes a cluster of its own with the
+request of `cli/examples/podvm-cluster.yaml` and with etcd encryption, so
+scenario 10 has deleted the cluster of the scenarios before. The shared specs
+then check that cluster: each node is Ready, the CIS benchmark scan passes,
+the trace of each node is in the audit log of its node agent, a worker pool
+scales up and down, a worker reboots by the label, a pod of each node reaches
+a pod of another node and a Service after each of those, the cluster is
+deleted, and the Secret of tenant access is gone. The two OIDC specs of the
+suite skip themselves, because OIDC is off here, see
+[What is not covered](#what-is-not-covered).
+`NKE_E2E_LABEL_FILTER` picks other specs, `PODVM_E2E_SUITE=false` leaves the
+specs out, and `PODVM_E2E_SCENARIOS=none` runs the specs alone.
+
+One job of the lane took 47 minutes on its amd64 runner: 26 minutes for
+sections 1 to 7, 9 for the five scenarios and 11 for the specs. One run on an
+arm64 machine took 52 minutes: 27, 11 and 13. Each column below is that one
+run, and another machine gives other times.
+
+| Spec of the entry `podvm` | amd64 runner | arm64 machine |
+|---|---|---|
+| creates the cluster | 140 s | 165 s |
+| brings every desired node to Ready | 80 s | 97 s |
+| passes the CIS benchmark scan after creation | 39 s | 45 s |
+| carries each ProvisionNode trace into the agent audit logs | 75 s | 100 s |
+| scales the node pools up | 112 s | 140 s |
+| passes the CIS benchmark scan with the node pools scaled up | 32 s | 44 s |
+| scales the node pools back down | 43 s | 50 s |
+| reboots a worker node via the label | 108 s | 112 s |
+| deletes the cluster | 50 s | 50 s |
+| All 16 specs, 13 of which run | 680 s | 803 s |
 
 Each step has a time limit, and the exit code and the last line name a step
 that fails. The first lines of the script have its settings and its exit
@@ -605,8 +639,9 @@ cluster with the name `podvm` that was there before the run stops it at its
 first step.
 
 The lane `PodVM E2E` (`.github/workflows/podvm-e2e.yml`) runs that target on
-amd64. It starts on a pull request that changes this folder or the script, on
-a nightly schedule and by hand, and it is advisory: no merge waits for it.
+amd64. It starts on a pull request that changes this folder, the script or
+the request of the entry `podvm`, on a nightly schedule and by hand, and it is
+advisory: no merge waits for it.
 
 ## Known obstacles
 
