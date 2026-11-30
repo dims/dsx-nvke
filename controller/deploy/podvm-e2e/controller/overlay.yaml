@@ -58,11 +58,13 @@ tenantAccess:
 nodeAgent:
   spireAttestationMethod: joinToken
 
-# Off, because the kubeconfig Secret of an OIDC cluster uses SPIRE exec-auth,
-# and the image of the provider has no exec-auth program. The settings below
-# stay, so that turning it on is one line once the provider can use it.
+# On. The kubeconfig Secret of an OIDC cluster names the SPIRE exec-auth
+# plugin, and the provider reads that Secret. Three things let it:
+# controller/hack/apply-capi-spiffe-exec-auth.sh gives its Deployment the
+# plugin, the spire overlay of this path gives its pod a service identity, and
+# capi.rbac.podvm above gives that identity its role in a tenant cluster.
 nvkeOIDCAuth:
-  enabled: false
+  enabled: true
   # Logical issuer, string-compared against the JWT's iss claim; it does not
   # have to resolve. discoveryURL does, and is VIP-derived, so it is passed in.
   issuerURL: "https://nke.site-controller.internal"

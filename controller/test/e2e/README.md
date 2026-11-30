@@ -55,7 +55,7 @@ What differs from the other backends:
 - **The request.** It is the request of [`cli/examples/podvm-cluster.yaml`](../../../cli/examples/podvm-cluster.yaml). `internal/nvke/podvm_request.go` builds it from two skeletons beside it, which hold the values of that host cluster: the address of the control plane Service, the pod namespace, the runtime class, the node network, the storage class and the node image. Two unit tests compare the request with the example, so a change to one fails until the other follows.
 - **One cluster at a time.** The address of the control plane Service is fixed, so a second cluster of this backend cannot exist beside the first.
 - **The versions.** A pod VM node runs the Kubernetes version and the CNI packages that its image carries. The entry names both, and a version alone does not upgrade a node, see [Change the Kubernetes version](../../../cluster-api-provider-podvm/README.md#change-the-kubernetes-version).
-- **OIDC.** It is off in the deploy path of that host cluster, because the provider cannot read a kubeconfig Secret that uses SPIRE exec-auth. The two OIDC specs see that and skip themselves.
+- **OIDC.** It is on in the deploy path of that host cluster, so the two OIDC specs run. The provider reads the kubeconfig Secret of a cluster, which with OIDC names the SPIRE exec-auth plugin. Its Deployment gets the plugin from `controller/hack/apply-capi-spiffe-exec-auth.sh`, its pod gets a service identity from the SPIRE values of the deploy path, and the chart gives that identity its role in the cluster when `capi.rbac.podvm` is true.
 
 ## Adding New Tests
 
