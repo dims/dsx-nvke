@@ -20,8 +20,9 @@
 # Three legs, each amd64, on the KVM scale set of NICo VMs E2E, which this
 # workflow follows step by step. A leg is one run of the script on a runner of
 # its own: it builds the host cluster and then runs its part of the lane, so
-# that no leg takes much longer than the one job did. The matrix of the job
-# names the part of each leg.
+# that no leg takes much longer than the one job did. The script names the
+# part of each leg, under PODVM_E2E_LEG: its scenarios, its specs and what
+# else it needs. So a leg that a person runs is the leg that runs here.
 #
 # It has no push to main yet. That and the wider paths
 # come when the nightly runs are green: cluster-api-provider-podvm/**,
@@ -85,8 +86,9 @@ on:
       label-filter:
         description: >-
           Ginkgo label filter for the specs of controller/test/e2e. Empty runs
-          what the schedule runs, the filter of each leg in the matrix of the
-          job. A value goes to each leg.
+          what the schedule runs, the filter that
+          controller/hack/ci/podvm-e2e.sh names for each leg. A value goes to
+          each leg.
         required: false
         default: ''
         type: string
@@ -123,48 +125,18 @@ jobs:
       # A leg that fails must not hide the result of another leg.
       fail-fast: false
       matrix:
-        include:
+        # The names of the legs, and no more. What a leg runs is in
+        # controller/hack/ci/podvm-e2e.sh, which stops at its first step on a
+        # name that it does not have.
+        leg:
           # The scenarios of controller/hack/podvm-kind, and then the "podvm"
-          # entry of controller/test/e2e: one cluster with the checks of the
-          # "nico-vms" happy path. An empty list of scenarios is all five.
-          - leg: scenarios
-            scenarios: ''
-            label_filter: 'podvm-happy-path || health'
-            fail_fast: 'false'
-            ginkgo_timeout: 30m
-            upgrade_version: ''
-          # Specs that need no scenario. The "podvm node pools" entry is one
-          # cluster with the node pool operations of the "nico-containers"
-          # happy path. The "podvm multi pod CIDRs" entry is one cluster with
-          # two pod ranges, whose control plane grows to four nodes and
-          # sheds one. The authentication specs make no cluster: they call
-          # the NVKE controller of the host cluster. No authn-spire, as in
-          # NICo E2E: the deploy path of this lane leaves out the client of
-          # that spec, see controller/deploy/podvm-e2e/nvke-deploy.yaml.
-          #
-          # fail_fast is for the two clusters. They run one after the other
-          # with the same address of the control plane Service, and the specs
-          # keep a cluster after a failure, so the second would only wait
-          # for the address until its limit.
-          - leg: pools
-            scenarios: none
-            label_filter: 'podvm-nodepool || podvm-multi-pod-cidrs || (authn && !authn-spire) || authn-permissive || health'
-            fail_fast: 'true'
-            ginkgo_timeout: 45m
-            upgrade_version: ''
-          # The "podvm k8s upgrade" entry: one cluster that gets etcd
-          # encryption after its create and then a new Kubernetes version. A
-          # node of this backend runs the version of its node image, so the
-          # script builds the node image of upgrade_version too and loads it,
-          # which no other leg needs. The version is the one that the entry
-          # upgrades to, podvmUpgradeKubernetesVersion in
-          # controller/test/e2e/tenant_test.go.
-          - leg: upgrade
-            scenarios: none
-            label_filter: 'podvm-upgrade || health'
-            fail_fast: 'false'
-            ginkgo_timeout: 45m
-            upgrade_version: '1.37.0'
+          # entry of controller/test/e2e.
+          - scenarios
+          # The entries "podvm node pools" and "podvm multi pod CIDRs", and
+          # the authentication specs.
+          - pools
+          # The entry "podvm k8s upgrade", with a second node image.
+          - upgrade
     # The script stops itself after 75 minutes, which leaves time to keep the
     # diagnostics and to tear down.
     timeout-minutes: 90
@@ -185,17 +157,18 @@ jobs:
       # kind node pull their Docker Hub images through this mirror, as the
       # backend lanes do. See dockerhub_build_args in backend-e2e-lib.sh.
       NKE_E2E_DOCKERHUB_MIRROR: mirror.gcr.io
-      # The settings of a leg, from the matrix above. A dispatch input
-      # comes before the value of the leg, as in NICo VMs E2E. Its default
-      # has to stay empty: Actions substitutes a non-empty default whenever
-      # the input is omitted, and no leg would then get its own value.
-      PODVM_E2E_SCENARIOS: ${{ github.event.inputs.scenarios || matrix.scenarios }}
+      # The script takes the scenarios, the specs and the other settings of
+      # the run from the leg.
+      PODVM_E2E_LEG: ${{ matrix.leg }}
+      # A dispatch input comes before the value of the leg, as in NICo VMs
+      # E2E: the script takes the value of the leg for a variable that is
+      # empty. The default of an input has to stay empty: Actions substitutes
+      # a non-empty default whenever the input is omitted, and no leg would
+      # then get its own value.
+      PODVM_E2E_SCENARIOS: ${{ github.event.inputs.scenarios }}
       # The specs of controller/test/e2e that run after the scenarios. The
       # variable has the name that the other lanes use.
-      NKE_E2E_LABEL_FILTER: ${{ github.event.inputs.label-filter || matrix.label_filter }}
-      NKE_E2E_FAIL_FAST: ${{ matrix.fail_fast }}
-      NKE_E2E_GINKGO_TIMEOUT: ${{ matrix.ginkgo_timeout }}
-      PODVM_E2E_UPGRADE_VERSION: ${{ matrix.upgrade_version }}
+      NKE_E2E_LABEL_FILTER: ${{ github.event.inputs.label-filter }}
       NKE_E2E_STATE_DIR: ${{ github.workspace }}/controller/.local/podvm-e2e/${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.leg }}
       # The Kata trees, the guest files and the files of the block volumes.
       # Never uploaded.
