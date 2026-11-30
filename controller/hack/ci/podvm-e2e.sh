@@ -1695,13 +1695,25 @@ host_kubectl() { timeout 60 kubectl --context "kind-${KIND_CLUSTER_NAME}" "$@"; 
 # The shell reads the lines itself. An awk in this place can hold them back:
 # mawk, the awk of Ubuntu, reads a pipe in blocks, and each line then came at
 # the end of the suite and not when its spec ended.
+#
+# Ginkgo writes a rule of 30 dashes before each spec, and then the name of
+# the spec with its labels. So the line after a rule is the name, whatever
+# the first words of the spec are. Three other things stand after a rule
+# too, and are no name: the result of a spec with no output of its own, the
+# letters of specs that the filter left out, and a node of the suite such as
+# [AfterSuite].
 suite_progress() {
-  local line spec="" result
+  local line spec="" result after_rule=no
   while IFS= read -r line; do
+    if [[ "${line}" == ------------------------------ ]]; then
+      after_rule=yes
+      continue
+    fi
+    if [[ "${after_rule}" == yes ]]; then
+      after_rule=no
+      [[ -z "${line}" || "${line}" =~ ^(•|S|P)\ \[ || "${line}" =~ ^[•SP]+$ || "${line}" == \[* ]] || spec="${line}"
+    fi
     case "${line}" in
-      "NVKE with backend "* | "controller management-plane health "*)
-        spec="${line}"
-        ;;
       "• ["* | "S ["* | "P ["*)
         # "• [51.024 seconds]" is a spec that passed. Each other result has
         # its name first, as in "S [SKIPPED] [0.017 seconds]".
