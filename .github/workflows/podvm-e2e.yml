@@ -3,7 +3,9 @@
 #
 # Pod VM E2E: the only lane that runs the control plane nodes of a tenant
 # cluster as Kata pods, through cluster-api-provider-podvm, with workers from
-# the NICo simulator. Body: controller/hack/ci/podvm-e2e.sh, host mode, because
+# the NICo simulator. It runs the scenarios of controller/hack/podvm-kind and
+# then the specs of the "podvm" entry of controller/test/e2e, the suite of the
+# other E2E lanes. Body: controller/hack/ci/podvm-e2e.sh, host mode, because
 # the kind host cluster of controller/hack/podvm-kind needs modprobe, losetup
 # and the Docker daemon of the host, and Kata needs KVM.
 # Advisory, and it stays advisory: it needs an NVIDIA runner with KVM, and it
@@ -39,6 +41,10 @@ on:
       # The scripts and the values of the kind host cluster, which this lane
       # runs and no other lane does.
       - "controller/hack/podvm-kind/**"
+      # The request of the "podvm" entry of controller/test/e2e, whose specs
+      # this lane runs and no other lane does. The rest of that suite is
+      # shared with every backend and is left to the nightly schedule.
+      - "controller/test/e2e/internal/nvke/podvm_*"
       # Installs CAPNICo, and loads its image into the four kind nodes.
       - controller/hack/nico-provider/install-capnico.sh
       # Without these, a change to the lane's own definition or its gate does
@@ -60,7 +66,16 @@ on:
         description: >-
           The scenarios of controller/hack/podvm-kind/SCENARIOS.md to run, out
           of "1 2 3 8 10". Empty runs what the schedule runs, which is all
-          five. Scenario 1 makes the cluster, so each list has it.
+          five. Scenario 1 makes the cluster, so each list has it, and
+          scenario 10 deletes it before the specs start. "none" runs the
+          specs alone.
+        required: false
+        default: ''
+        type: string
+      label-filter:
+        description: >-
+          Ginkgo label filter for the specs of controller/test/e2e. Empty runs
+          what the schedule runs, 'podvm-happy-path || health'.
         required: false
         default: ''
         type: string
@@ -111,6 +126,10 @@ jobs:
       # default has to stay empty: Actions substitutes a non-empty default
       # whenever the input is omitted.
       PODVM_E2E_SCENARIOS: ${{ github.event.inputs.scenarios }}
+      # The specs of controller/test/e2e that run after the scenarios. Empty
+      # on a schedule or a push, which runs the "podvm" entry and the three
+      # health specs. The variable has the name that the other lanes use.
+      NKE_E2E_LABEL_FILTER: ${{ github.event.inputs.label-filter }}
       NKE_E2E_STATE_DIR: ${{ github.workspace }}/controller/.local/podvm-e2e/${{ github.run_id }}-${{ github.run_attempt }}
       # The Kata trees, the guest files and the files of the block volumes.
       # Never uploaded.
