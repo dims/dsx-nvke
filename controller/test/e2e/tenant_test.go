@@ -602,6 +602,29 @@ var _ = DescribeTableSubtree("NVKE with backend", withNicoVMSReleaseEntries(
 			podvmLostPod: true,
 		},
 	}),
+	// OIDC on a cluster of the podvm backend that was created without it, as
+	// the entries of that name of CAPD and nico-containers: the update of the
+	// cluster turns it on, the API server of each control plane node gets its
+	// authentication configuration, and the kubeconfig Secret of the cluster
+	// changes to the SPIRE exec-auth plugin, which the pod VM provider then
+	// has to use too.
+	//
+	// The entry then grows the control plane to four nodes and lets the
+	// controller shed one. So a control plane node joins a cluster that got
+	// OIDC after its create, which no other entry shows: the change writes
+	// the kubeadm configuration of the cluster, and only a node that joins
+	// later reads it.
+	//
+	// It needs nvkeOIDCAuth in the deploy path of the host cluster. Its label
+	// is "podvm-oidc-enable", and no leg of the pod VM lane selects it.
+	Entry("podvm brownfield OIDC enablement", Ordered, ContinueOnFailure, Label("podvm", "podvm-oidc-enable"), testSpec{
+		buildSpec: podvmSpec,
+		shape: clusterShape{
+			controlPlaneConfig: &nvke.ControlPlaneConfigSpec{DesiredCount: 3},
+		},
+		options:  nvke.Options{Provision: 15 * time.Minute, Delete: 10 * time.Minute, Poll: 5 * time.Second},
+		validate: validations{brownfieldOIDC: true, controlPlaneController: true, controlPlaneControllerScaleDown: true},
+	}),
 	// The only entry that runs on hardware, and so the only one needing
 	// -e2e.environment. Opt-in via the "nico-forge" label, and that label
 	// alone: everything above runs against a simulator on the runner, while
