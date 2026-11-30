@@ -437,14 +437,27 @@ stop_port_forward() {
   PORT_FORWARD_PID=""
 }
 
+# The loop devices of the volumes of this run, by the path of their files as
+# the kernel has it. A device stays on a file that is deleted, with its path.
+run_loop_devices() {
+  local disks
+  disks="$(realpath -m "${PODVM_KIND_STATE_DIR}/disks")"
+  losetup --list --noheadings --output NAME,BACK-FILE 2>/dev/null |
+    awk -v dir="${disks}/" 'index($2, dir) == 1'
+}
+
 # The tear down of README.md, "Clean up", and then a look for what a run must
 # not leave on a runner that the next job gets: the kind cluster, the node
 # network, the simulator, the port forward and the loop devices of the
-# volumes. It does not delete the tenant cluster through the API first: down.sh
-# removes the worker containers, and the rest of the cluster is in the kind
-# nodes.
+# volumes. The loop devices are of the kernel of the machine and not of the
+# job, so one that stays is there for each later job.
+#
+# It does not delete the tenant cluster through the API first. down.sh removes
+# the worker containers, and it frees the volumes of a control plane pod that
+# still ran from the loop devices that the kubelet of its kind node left on
+# them.
 teardown() {
-  local sim_pid="" leftovers=() line
+  local sim_pid="" leftovers=() line devices _
   stop_port_forward
   # kind takes the context of the cluster out of the kubeconfig of the run.
   mkdir -p "${PRIVATE_DIR}"
@@ -469,9 +482,22 @@ teardown() {
   while IFS= read -r line; do
     [[ -n "${line}" ]] && leftovers+=("the worker container ${line}")
   done < <(docker ps --all --filter "label=${WORKER_LABEL}" --filter "network=${NODE_NETWORK}" --format '{{.Names}}' 2>/dev/null)
+  # down.sh detaches the loop devices of the volumes. This is for a down.sh
+  # that ended before it got there.
+  devices="$(run_loop_devices | awk '{print $1}')"
+  if [[ -n "${devices}" ]]; then
+    # shellcheck disable=SC2086  # one argument for each device
+    as_root "${PODVM_KIND_DIR}/detach-loop.sh" ${devices} || true
+  fi
+  # The kernel lets a loop device go when its last user is gone, which can
+  # take a moment after the kind nodes ended.
+  for _ in $(seq 1 15); do
+    [[ -n "$(run_loop_devices)" ]] || break
+    sleep 1
+  done
   while IFS= read -r line; do
     [[ -n "${line}" ]] && leftovers+=("the loop device ${line}")
-  done < <(losetup --list --noheadings --output NAME,BACK-FILE 2>/dev/null | grep -F "${PODVM_KIND_STATE_DIR}/disks/" || true)
+  done < <(run_loop_devices)
   # The kubeconfigs and the token cache of nvkectl are of a cluster that is gone.
   [[ -n "${WORK_DIR}" ]] && rm -rf "${PRIVATE_DIR}"
   if ((${#leftovers[@]} > 0)); then
@@ -576,7 +602,7 @@ detach_stale_loop_devices() {
   while read -r device rest; do
     [[ "${device}" == /dev/loop* ]] || continue
     log "detaching ${device}, a loop device of an earlier run: ${rest}"
-    as_root losetup --detach "${device}" || true
+    as_root "${PODVM_KIND_DIR}/detach-loop.sh" "${device}" || true
   done < <(losetup --list --noheadings --output NAME,BACK-FILE 2>/dev/null |
     grep -E "/disks/${KIND_CLUSTER_NAME}-worker[0-9]*-(var|etcd)-[0-9]+\.img \(deleted\)" || true)
 }
