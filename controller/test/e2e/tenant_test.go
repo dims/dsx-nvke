@@ -488,6 +488,25 @@ var _ = DescribeTableSubtree("NVKE with backend", withNicoVMSReleaseEntries(
 			nodePoolLifecycle: true, nodePoolCascade: true,
 		},
 	}),
+	// Two pod ranges on a cluster of the podvm backend, with the ranges of
+	// the "nico-vms multi pod CIDRs" entry. The spec that checks them is in
+	// each entry, and it skips itself where the cluster has one range.
+	//
+	// The entry has little else to do, so it also grows the control plane to
+	// four nodes and lets the controller shed one. A fourth control plane
+	// node is one more Kata pod with two more volumes, in a failure domain
+	// that has a control plane pod already. The delete specs of the
+	// control-plane controller are not here: one of them stops the kubelet of
+	// a node with docker exec, and a node of this backend is no container.
+	Entry("podvm multi pod CIDRs", Ordered, ContinueOnFailure, Label("podvm", "podvm-multi-pod-cidrs"), testSpec{
+		buildSpec: podvmMultiPodCIDRSpec,
+		shape: clusterShape{
+			controlPlaneConfig: &nvke.ControlPlaneConfigSpec{DesiredCount: 3},
+			workerPools:        []nvke.NodePoolSpec{{DesiredNodeCount: 1}},
+		},
+		options:  nvke.Options{Provision: 15 * time.Minute, Delete: 10 * time.Minute, Poll: 5 * time.Second},
+		validate: validations{controlPlaneController: true, controlPlaneControllerScaleDown: true},
+	}),
 	// The only entry that runs on hardware, and so the only one needing
 	// -e2e.environment. Opt-in via the "nico-forge" label, and that label
 	// alone: everything above runs against a simulator on the runner, while
@@ -2099,6 +2118,21 @@ func podvmNodePoolSpecs(pools []nvke.NodePoolSpec, defaultName, defaultNodeNameP
 		out[i].SystemReservedMemory = cmp.Or(pools[i].SystemReservedMemory, podvmSystemReservedMemory)
 	}
 	return out
+}
+
+// podvmMultiPodCIDRSpec is podvmSpec with the two pod ranges and the Service
+// range of nicoVMSMultiPodCIDRSpec. The suffix of the name is short: the name
+// of a control plane Machine starts with the name of the cluster, it is the
+// host name of the node, and a host name ends at 63 characters.
+func podvmMultiPodCIDRSpec(cfg config.Config, name string, shape clusterShape) nvke.ClusterSpec {
+	spec := podvmSpec(cfg, name, shape)
+	spec.Name = name + "-mpc"
+	spec.Network = &nvke.ClusterNetworkSpec{
+		PodCIDR:          nicoVMSMultiPodCIDR,
+		ServiceCIDR:      nicoVMSMultiPodServiceCIDR,
+		ExpectedPodCIDRs: []string{"10.250.0.0/23", "10.252.0.0/22"},
+	}
+	return spec
 }
 
 // nico-vms Forge emulator seed identifiers, mirroring
