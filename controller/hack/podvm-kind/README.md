@@ -12,6 +12,7 @@ same set on one Linux machine, in a kind cluster, so that the
 | `up.sh` | Brings the host cluster up, step by step. Its header lists the steps |
 | `down.sh` | Removes what `up.sh` made |
 | `detach-loop.sh` | Detaches a loop device of a volume, with a loop device that a kubelet left on it. `down.sh` calls it |
+| `loop-devices.sh` | Prints the loop devices of the volume files of one host cluster, by the file and not by its path. `up.sh` and `down.sh` call it |
 | `kind.yaml` | The kind cluster: one control plane node and three workers |
 | `kata-deploy-values.yaml` | Values for the `kata-deploy` chart: the runtime class `kata-podvm` |
 | `kata-deploy-values-arm64.yaml` | What differs on arm64: the kata-deploy image, because the one of Kata 4.4.0 has no Cloud Hypervisor configuration for arm64, and the kernel parameters with which the guest boots with ACPI |

@@ -784,13 +784,13 @@ stop_suite() {
   rm -f "${SUITE_PID_FILE}"
 }
 
-# The loop devices of the volumes of this run, by the path of their files as
-# the kernel has it. A device stays on a file that is deleted, with its path.
+# The loop devices of the volumes of this run, each with its file, as
+# loop-devices.sh finds them: by the file itself and not by its path. Two
+# jobs on one runner node can have the same path, and each then sees the
+# loop devices of the other, which it must not detach and must not report.
 run_loop_devices() {
-  local disks
-  disks="$(realpath -m "${PODVM_KIND_STATE_DIR}/disks")"
-  losetup --list --noheadings --output NAME,BACK-FILE 2>/dev/null |
-    awk -v dir="${disks}/" 'index($2, dir) == 1'
+  [[ -d "${PODVM_KIND_STATE_DIR}/disks" ]] || return 0
+  as_root "${PODVM_KIND_DIR}/loop-devices.sh" "${PODVM_KIND_STATE_DIR}/disks"
 }
 
 # The tear down of README.md, "Clean up", and then a look for what a run must
@@ -832,8 +832,10 @@ teardown() {
     [[ -n "${line}" ]] && leftovers+=("the worker container ${line}")
   done < <(docker ps --all --filter "label=${WORKER_LABEL}" --filter "network=${NODE_NETWORK}" --format '{{.Names}}' 2>/dev/null)
   # down.sh detaches the loop devices of the volumes. This is for a down.sh
-  # that ended before it got there.
-  devices="$(run_loop_devices | awk '{print $1}')"
+  # that ended before it got there. A look that fails must not pass as a
+  # look that found nothing.
+  devices="$(run_loop_devices)" || leftovers+=("the loop devices of the run, if there are any: loop-devices.sh failed")
+  devices="$(awk '{print $1}' <<<"${devices}")"
   if [[ -n "${devices}" ]]; then
     # shellcheck disable=SC2086  # one argument for each device
     as_root "${PODVM_KIND_DIR}/detach-loop.sh" ${devices} || true

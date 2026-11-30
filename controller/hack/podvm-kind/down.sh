@@ -32,12 +32,15 @@ rm -f "${pid_file}"
 log "deleting the kind cluster ${KIND_CLUSTER_NAME}"
 kind delete cluster --name "${KIND_CLUSTER_NAME}"
 
-# By the path of the file as the kernel has it, and not by the files that are
-# there: a loop device stays on a file that is deleted, and the kernel still
-# names its path.
+# The loop devices that sit on the files of this directory, and those whose
+# file was here and is deleted: a loop device stays on a file that is
+# deleted. loop-devices.sh takes a device by the file itself and not by its
+# path, so a device of another container with the same path stays.
 log "detaching the loop devices of ${STATE_DIR}/disks"
-disks="$(realpath -m "${STATE_DIR}/disks")"
-devices="$(losetup --list --noheadings --output NAME,BACK-FILE | awk -v dir="${disks}/" 'index($2, dir) == 1 {print $1}')"
+devices=""
+if [[ -d "${STATE_DIR}/disks" ]]; then
+  devices="$(as_root "${HERE}/loop-devices.sh" "${STATE_DIR}/disks" | awk '{print $1}')"
+fi
 if [[ -n "${devices}" ]]; then
   # shellcheck disable=SC2086  # one argument for each device
   as_root "${HERE}/detach-loop.sh" ${devices}
