@@ -27,11 +27,19 @@
 #
 # Every step can run again. Nothing here survives a restart of the machine or
 # of a kind node: run the script again after one.
+#
+# The steps host and sim load kernel modules with modprobe, as root. Where the
+# machine refuses that, as a CI runner whose sudo has no CAP_SYS_MODULE does, a
+# privileged container of the Docker daemon loads them.
 
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO="$(cd "${HERE}/../../.." && pwd)"
+# The helpers that the E2E lanes share: e2e_host_loads_openvswitch and
+# pull_with_retry.
+# shellcheck source=controller/hack/backend-e2e-lib.sh
+source "${REPO}/controller/hack/backend-e2e-lib.sh"
 
 KIND_CLUSTER_NAME="${KIND_CLUSTER_NAME:-podvm}"
 STATE_DIR="${PODVM_KIND_STATE_DIR:-${XDG_STATE_HOME:-${HOME}/.local/state}/podvm-kind}"
@@ -69,10 +77,45 @@ k() { kubectl --context "kind-${KIND_CLUSTER_NAME}" "$@"; }
 nodes() { kind get nodes --name "${KIND_CLUSTER_NAME}"; }
 workers() { nodes | grep -v -- '-control-plane$'; }
 
+# The image of a kind node, as kind.yaml names it. It has the modprobe that a
+# privileged container needs to load a kernel module.
+node_image() {
+  local image
+  image="$(awk '$1 == "image:" && !seen++ {print $2}' "${HERE}/kind.yaml")"
+  [[ -n "${image}" ]] || die "no node image in ${HERE}/kind.yaml"
+  printf '%s' "${image}"
+}
+
+# load_modules MODULE...: a module that the kernel has stays as it is. modprobe
+# as root is the way of a machine of a person. A CI runner can refuse it,
+# because sudo there has no CAP_SYS_MODULE. Then a privileged container of the
+# Docker daemon loads the module, as e2e_host_loads_openvswitch does it for the
+# other lanes. That helper knows the one module openvswitch, and it can also
+# take the module files from the runner when the Docker daemon has none. The
+# modules of Kata take the first of its two ways here.
+load_modules() {
+  local module image missing=()
+  for module in "$@"; do
+    [[ -e "/sys/module/${module}" ]] || missing+=("${module}")
+  done
+  ((${#missing[@]} > 0)) || return 0
+  as_root modprobe -a "${missing[@]}" && return 0
+  log "modprobe is refused on this machine: a privileged container loads ${missing[*]}"
+  image="$(node_image)"
+  docker image inspect "${image}" >/dev/null 2>&1 || pull_with_retry "${image}" >&2
+  for module in "${missing[@]}"; do
+    if [[ "${module}" == openvswitch ]]; then
+      e2e_host_loads_openvswitch "${image}" >&2
+    else
+      docker run --rm --privileged -v /lib/modules:/lib/modules:ro --entrypoint modprobe "${image}" "${module}"
+    fi || die "cannot load the kernel module ${module}: neither modprobe as root nor a privileged container of the Docker daemon could"
+  done
+}
+
 step_host() {
   [[ -e /dev/kvm ]] || die "no /dev/kvm: Kata needs KVM, and in a virtual machine nested virtualization"
   log "kernel modules vhost_vsock and vhost_net, and the inotify limit"
-  as_root modprobe -a vhost_vsock vhost_net
+  load_modules vhost_vsock vhost_net
   if [[ "$(sysctl -n fs.inotify.max_user_instances)" -lt 8192 ]]; then
     as_root sysctl -q -w fs.inotify.max_user_instances=8192
   fi
@@ -250,7 +293,7 @@ step_sim() {
   local sim="${REPO}/controller/nico-sim" gateway _
   gateway="$(kind_gateway)"
   [[ -n "${gateway}" ]] || die "cannot read the gateway of the Docker network kind"
-  [[ -e /sys/module/openvswitch ]] || as_root modprobe openvswitch
+  load_modules openvswitch
   if curl -fsS -m 2 "http://${gateway}:${NICO_SIM_PORT}/healthz" >/dev/null 2>&1; then
     log "something answers on ${gateway}:${NICO_SIM_PORT} already"
     return 0
