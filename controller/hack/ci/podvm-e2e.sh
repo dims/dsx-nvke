@@ -157,11 +157,17 @@ API_PORT=""
 API=""
 TOKEN=""
 
+# The output of the script as it was at its start. A step can fail while the
+# output of a command goes to a file, as in run_logged, and the shell then
+# ends with that file as its output. fail and finish write here, so that the
+# cause, the digest, the tear down and the last line reach the job log.
+exec 3>&1 4>&2
+
 log() { printf '[podvm-e2e] %s %s\n' "$(date -u +%H:%M:%S)" "$*"; }
 # The first message goes to a file too: a step can fail in a subshell, which
 # takes its variables with it.
 fail() {
-  log "ERROR: ${CURRENT_STEP:+${CURRENT_STEP}: }$*" >&2
+  log "ERROR: ${CURRENT_STEP:+${CURRENT_STEP}: }$*" >&4
   [[ -e "${STATE_DIR}/failure.txt" ]] || printf '%s\n' "$*" >"${STATE_DIR}/failure.txt" 2>/dev/null
   exit "${STEP_CODES[${CURRENT_STEP:-none}]:-1}"
 }
@@ -702,6 +708,7 @@ finish() {
   local rc=$? failed_step="${CURRENT_STEP}" started name elapsed limit failure
   trap - EXIT ERR INT TERM
   set +eE
+  exec 1>&3 2>&4
   if ((rc != 0)) && [[ -n "${failed_step}" ]]; then
     rc="${STEP_CODES[${failed_step}]:-1}"
   fi
