@@ -51,10 +51,12 @@ on:
       # The scripts and the values of the kind host cluster, which this lane
       # runs and no other lane does.
       - "controller/hack/podvm-kind/**"
-      # The request of the "podvm" entry of controller/test/e2e, whose specs
-      # this lane runs and no other lane does. The rest of that suite is
-      # shared with every backend and is left to the nightly schedule.
+      # The requests of the "podvm" entries of controller/test/e2e and the
+      # specs of that backend alone, which this lane runs and no other lane
+      # does. The rest of that suite is shared with every backend and is left
+      # to the nightly schedule.
       - "controller/test/e2e/internal/nvke/podvm_*"
+      - "controller/test/e2e/podvm_*"
       # Installs CAPNICo, and loads its image into the four kind nodes.
       - controller/hack/nico-provider/install-capnico.sh
       # Without these, a change to the lane's own definition or its gate does
