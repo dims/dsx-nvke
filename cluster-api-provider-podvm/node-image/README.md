@@ -546,10 +546,15 @@ runtime makes `configuration-clh-runtime-rs.toml` for arm64, and the chart
 
 ## What is not covered
 
-- No automated test runs the image in a pod. The automated checks are the unit
+- No check of the merge gate runs the image in a pod. Its checks are the unit
   tests of `podvm-bootstrap` and of `wait-for-clock`, and the test of
-  `format-if-empty`.
-- No workflow builds or publishes the image.
+  `format-if-empty`. One advisory lane runs the image in a pod, on amd64 only:
+  `PodVM E2E` builds it and runs it as the three control plane nodes of a
+  cluster on the kind host cluster.
+  [The run with no person](../../controller/hack/podvm-kind/README.md#the-run-with-no-person)
+  says what that lane runs.
+- No workflow publishes the image. The lane builds it for its own run and
+  keeps nothing.
 - The image carries no kernel config file. The kubeadm wrapper of the base
   image ignores the `SystemVerification` check, which reads that file.
 - The image adds no container image to those of the base image. A node pulls
