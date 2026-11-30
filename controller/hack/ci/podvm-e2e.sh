@@ -38,6 +38,10 @@
 #   PODVM_E2E_SUITE           "false" leaves out the specs of controller/test/e2e (default: true)
 #   NKE_E2E_LABEL_FILTER      the Ginkgo label filter of those specs (default: podvm-happy-path || health)
 #   NKE_E2E_GINKGO_TIMEOUT    their -ginkgo.timeout, whole minutes with the letter m (default: 30m)
+#   NKE_E2E_FAIL_FAST         "true" ends the specs at the first one that fails (default: false).
+#                             For a filter that selects more than one cluster
+#   NKE_E2E_REQUIRE_AUTHN     "false" lets an authentication spec skip where it finds no
+#                             authentication on the NVKE controller (default: true, it fails)
 #   CAPNICO_SOURCE_DIR        a writable copy of the CAPNICo module (default: a copy of the Go module)
 #   GITHUB_TOKEN              for clusterctl, which reads provider manifests through the GitHub API.
 #                             No other program of the run gets it
@@ -85,6 +89,11 @@ RUN_LIMIT_MINUTES="${PODVM_E2E_RUN_LIMIT:-75}"
 SUITE="${PODVM_E2E_SUITE:-true}"
 LABEL_FILTER="${NKE_E2E_LABEL_FILTER:-podvm-happy-path || health}"
 GINKGO_TIMEOUT="${NKE_E2E_GINKGO_TIMEOUT:-30m}"
+FAIL_FAST="${NKE_E2E_FAIL_FAST:-false}"
+# The deploy path of this lane turns authentication on. An authentication spec
+# that finds none must fail and not skip, as in ci/nico-vms-e2e.sh: a skip
+# would hide that the deploy path lost it. The specs read the variable.
+export NKE_E2E_REQUIRE_AUTHN="${NKE_E2E_REQUIRE_AUTHN:-true}"
 export KIND_CLUSTER_NAME="${KIND_CLUSTER_NAME:-podvm}"
 # up.sh and down.sh read these three.
 export PODVM_KIND_STATE_DIR="${WORK_DIR}/podvm-kind"
@@ -992,6 +1001,7 @@ step_machine_check() {
   if [[ "${SUITE}" == true ]]; then
     [[ "${GINKGO_TIMEOUT}" =~ ^[1-9][0-9]*m$ ]] ||
       fail "NKE_E2E_GINKGO_TIMEOUT is '${GINKGO_TIMEOUT}': it takes whole minutes with the letter m, as 30m"
+    [[ "${FAIL_FAST}" == true || "${FAIL_FAST}" == false ]] || fail "NKE_E2E_FAIL_FAST is '${FAIL_FAST}': it takes true or false"
     # The specs make a cluster with the address of the control plane Service
     # that the cluster of the scenarios has.
     [[ "${SCENARIOS}" == none ]] || wants 10 ||
@@ -1739,8 +1749,12 @@ suite_results() {
 # backend-e2e-lib.sh accepts. Four things differ from that script:
 #   - -test.run. The binary also carries the unit tests of the package, which
 #     the merge gate runs. They are no part of this lane.
-#   - No -ginkgo.fail-fast. The filter of the lane selects one cluster, and a
-#     run that goes on after a spec failed shows each spec that fails.
+#   - -ginkgo.fail-fast only with NKE_E2E_FAIL_FAST=true. The default filter
+#     selects one cluster, and a run that goes on after a spec failed shows
+#     each spec that fails. A filter that selects more than one cluster needs
+#     it: the specs keep a cluster after a failure, that cluster keeps the
+#     address of the control plane Service and half of the volumes, and the
+#     next cluster would only wait for both.
 #   - A JSON report beside the JUnit report. The lines of this step and the
 #     digest of a failure read it.
 #   - The output goes to a file of the diagnostics, as that of each other
@@ -1749,6 +1763,8 @@ suite_results() {
 # Service of the example, so no other cluster may be there.
 step_suite() {
   local minutes="${GINKGO_TIMEOUT%m}" rc=0 clusters failed
+  local -a selection=("-ginkgo.label-filter=${LABEL_FILTER}")
+  [[ "${FAIL_FAST}" != true ]] || selection+=(-ginkgo.fail-fast)
   clusters="$(host_kubectl get clusters.cluster.x-k8s.io -A --no-headers 2>/dev/null | grep -c . || true)"
   [[ "${clusters}" -eq 0 ]] ||
     fail "the host cluster has ${clusters} tenant cluster(s) before the specs start, and the specs need the address of its control plane Service"
@@ -1757,7 +1773,7 @@ step_suite() {
   jq -n --arg kubeconfig "${KUBECONFIG}" --arg context "kind-${KIND_CLUSTER_NAME}" \
     '{kube: {kubeconfig: $kubeconfig, context: $context}, lifecycle: {preserveOnFailure: true}}' >"${E2E_CONFIG}"
   printf '%s\n' "${SUITE_DIR}/e2e.log" >"${STATE_DIR}/step-log.txt"
-  log "running the specs that match '${LABEL_FILTER}', Ginkgo timeout ${GINKGO_TIMEOUT}; their output is in ${SUITE_DIR}/e2e.log"
+  log "running the specs that match '${LABEL_FILTER}', Ginkgo timeout ${GINKGO_TIMEOUT}$([[ "${FAIL_FAST}" != true ]] || echo ", to the first failure"); their output is in ${SUITE_DIR}/e2e.log"
   # The inner shell writes its ID down and then becomes the test binary, so
   # that the tear down finds a binary that still runs after this script was
   # killed. The binary runs in the directory of its reports, where the specs
@@ -1775,7 +1791,7 @@ step_suite() {
     -ginkgo.no-color \
     -ginkgo.fail-on-empty \
     -ginkgo.timeout="${GINKGO_TIMEOUT}" \
-    "-ginkgo.label-filter=${LABEL_FILTER}" \
+    "${selection[@]}" \
     "-ginkgo.junit-report=${SUITE_DIR}/junit.xml" \
     "-ginkgo.json-report=${SUITE_DIR}/report.json" \
     "-e2e.artifacts-dir=${SUITE_DIR}/artifacts" \
