@@ -38,7 +38,24 @@ became configurable.
 
 When you want to run the same validations across different cluster configurations, you can use table tests (`DescribeTableSubtree`).
 
-Currently, we have tables that run against different backends (`nico-vms` and `capd`). In the future, this structure allows us to easily test across different Kubernetes versions or other infrastructure variables.
+Currently, we have tables that run against different backends (`nico-vms`, `capd` and `podvm`). In the future, this structure allows us to easily test across different Kubernetes versions or other infrastructure variables.
+
+### The podvm backend
+
+The `podvm` entry creates a cluster whose control plane nodes are Kata pods of [`cluster-api-provider-podvm`](../../../cluster-api-provider-podvm/README.md) on the management cluster, and whose workers are containers of the NICo simulator. The shared specs run on it through the table, as on the other backends.
+
+Its management cluster is not the one of the other backends. It is the kind host cluster of [`controller/hack/podvm-kind`](../../hack/podvm-kind/README.md), with Kata, the node network, a load balancer, block volumes, the provider and the `podvm-e2e` deploy path. Only the pod VM lane builds it. So the labels of the entry are `podvm` and `podvm-happy-path`, and no label filter of another lane or of a make target selects it. With that host cluster up and its kubeconfig current, from `controller/`:
+
+```bash
+make test-e2e ARGS='--label-filter="podvm-happy-path"'
+```
+
+What differs from the other backends:
+
+- **The request.** It is the request of [`cli/examples/podvm-cluster.yaml`](../../../cli/examples/podvm-cluster.yaml). `internal/nvke/podvm_request.go` builds it from two skeletons beside it, which hold the values of that host cluster: the address of the control plane Service, the pod namespace, the runtime class, the node network, the storage class and the node image. Two unit tests compare the request with the example, so a change to one fails until the other follows.
+- **One cluster at a time.** The address of the control plane Service is fixed, so a second cluster of this backend cannot exist beside the first.
+- **The versions.** A pod VM node runs the Kubernetes version and the CNI packages that its image carries. The entry names both, and a version alone does not upgrade a node, see [Change the Kubernetes version](../../../cluster-api-provider-podvm/README.md#change-the-kubernetes-version).
+- **OIDC.** It is off in the deploy path of that host cluster, because the provider cannot read a kubeconfig Secret that uses SPIRE exec-auth. The two OIDC specs see that and skip themselves.
 
 ## Adding New Tests
 
