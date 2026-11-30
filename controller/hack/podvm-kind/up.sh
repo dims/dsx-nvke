@@ -292,6 +292,25 @@ step_metallb() {
   die "MetalLB did not take ${HERE}/metallb.yaml"
 }
 
+# attach_loop FILE: a loop device with direct I/O on the file. In a container,
+# as a CI runner is one, /dev is not the devtmpfs of the kernel. A loop device
+# that the kernel makes after the start of the container has no node there,
+# and losetup says that the node is lost. The node is made then, as the step
+# nodes makes them in a kind node, and losetup runs a second time.
+attach_loop() {
+  local file="$1" dev free
+  if dev="$(as_root losetup --find --show --direct-io=on "${file}")"; then
+    printf '%s' "${dev}"
+    return 0
+  fi
+  free="$(as_root losetup --find)" || return 1
+  free="${free%% *}"
+  [[ "${free}" == /dev/loop* && ! -e "${free}" ]] || return 1
+  log "no device node ${free} on this machine: making it"
+  as_root mknod -m 660 "${free}" b 7 "${free#/dev/loop}" || return 1
+  as_root losetup --find --show --direct-io=on "${file}"
+}
+
 # One sparse file and one loop device for each volume, with direct I/O, and in
 # the kind worker a link to the device. The provisioner makes one volume of
 # each link.
@@ -308,7 +327,7 @@ step_storage() {
         file="${STATE_DIR}/disks/${node}-${name}.img"
         [[ -f "${file}" ]] || truncate -s "${size}" "${file}"
         dev="$(as_root losetup --noheadings --output NAME --associated "${file}" | head -n 1)"
-        [[ -n "${dev}" ]] || dev="$(as_root losetup --find --show --direct-io=on "${file}")"
+        [[ -n "${dev}" ]] || dev="$(attach_loop "${file}")" || die "cannot attach a loop device to ${file}"
         majmin="$(cat "/sys/block/${dev##*/}/dev")"
         docker exec "${node}" sh -c "[ -e ${dev} ] || mknod -m 660 ${dev} b ${majmin%%:*} ${majmin##*:}"
         docker exec "${node}" ln -sfn "${dev}" "/mnt/podvm-disks/${name}"
