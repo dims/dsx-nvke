@@ -139,6 +139,13 @@ STEP_LIMIT=""
 RUN_DEADLINE=0
 WAIT_STATE=""
 HOST_ARCH=""
+# What the Docker daemon has in its own file system, from probe containers of
+# the machine check. On a machine of a person it is this host. On a CI runner
+# the daemon can be another container, which shares the work directory with
+# the job and nothing else.
+BUSYBOX_IMAGE=""
+DAEMON_MKE2FS_CONF=""
+DAEMON_DEV=""
 # A run removes only what it made: a kind cluster of the same name that was
 # there before the run stays.
 HOST_CLUSTER_OWNED=false
@@ -664,7 +671,31 @@ step_machine_check() {
   # host only. Where the daemon is not on this host, the two can differ.
   limited docker run --rm --privileged "${busybox}" test -c /dev/kvm ||
     fail "a privileged container of the Docker daemon has no /dev/kvm, so Kata cannot start a guest in a kind node"
+  BUSYBOX_IMAGE="${busybox}"
+  probe_docker_daemon
   detach_stale_loop_devices
+}
+
+# Not on the page. A docker run -v takes its source from the file system of
+# the Docker daemon. The builds of this run mount the work directory, which
+# the daemon must see, and the image builder of Kata mounts /etc/mke2fs.conf
+# and /dev of the daemon. This looks at each from a container.
+probe_docker_daemon() {
+  local marker="${WORK_DIR}/.docker-daemon-probe"
+  : >"${marker}"
+  limited docker run --rm -v "${WORK_DIR}:/probe:ro" "${BUSYBOX_IMAGE}" test -f /probe/.docker-daemon-probe ||
+    fail "the Docker daemon does not see the work directory ${WORK_DIR}: the builds of this run mount it into their containers. Set PODVM_E2E_WORK_DIR to a directory that the daemon shares"
+  rm -f "${marker}"
+  # The parent directory and not the file: Docker makes a directory in the
+  # place of a source that is missing.
+  DAEMON_MKE2FS_CONF="$(limited docker run --rm -v /etc:/daemon-etc:ro "${BUSYBOX_IMAGE}" sh -c \
+    'if [ -f /daemon-etc/mke2fs.conf ]; then echo file; elif [ -d /daemon-etc/mke2fs.conf ]; then echo directory; else echo missing; fi')" ||
+    fail "a container cannot look at /etc of the Docker daemon"
+  # shellcheck disable=SC2016  # awk reads its own fields
+  DAEMON_DEV="$(limited docker run --rm --privileged -v /dev:/daemon-dev "${BUSYBOX_IMAGE}" \
+    awk '$2 == "/daemon-dev" {print $3; exit}' /proc/mounts)" ||
+    fail "a container cannot look at /dev of the Docker daemon"
+  log "Docker daemon: it sees the work directory, its /etc/mke2fs.conf is ${DAEMON_MKE2FS_CONF}, its /dev is a ${DAEMON_DEV:-file system of no known kind}"
 }
 
 # git_clone ARGUMENTS...: a clone that tries three times.
@@ -737,10 +768,44 @@ clone_kata_agent_tree() {
 }
 
 # README.md, section 1.
+# The image builder of Kata, tools/osbuilder/image-builder/image_builder.sh,
+# starts a build container that takes two things from the host: the file
+# /etc/mke2fs.conf, when a test in another container finds one, and /dev,
+# where it attaches the image file to a loop device and waits for the node of
+# its partition. Both are of the Docker daemon. On a CI runner the daemon is a
+# container of its own: it has no such file, so Docker makes a directory there
+# and the build container does not start, and its /dev is a tmpfs with the
+# nodes of its start, where a new loop device and its partition have no node.
+#
+# This takes each of the two out of the copy of the Kata tree of this run, and
+# only where the probe of the machine check found it missing. Without the
+# mount the builder image uses its own mke2fs.conf. For the device nodes the
+# build container mounts a devtmpfs on its /dev, which has the nodes of the
+# kernel as they are. The proper fix is in Kata: look for the file where
+# Docker takes it from, and do not lean on /dev of the daemon.
+adapt_image_builder_to_daemon() {
+  local builder="${KATA_SRC}/tools/osbuilder/image-builder/image_builder.sh"
+  if [[ "${DAEMON_MKE2FS_CONF}" != file ]]; then
+    log "the Docker daemon has no file /etc/mke2fs.conf (${DAEMON_MKE2FS_CONF}): the image builder of Kata does not mount it in this run"
+    # shellcheck disable=SC2016  # the text of the Kata script, not a variable of this one
+    sed -i 's|if \[\[ -f "\${mke2fs_conf}" \]\]; then|if false; then # podvm-e2e: the Docker daemon has no such file|' "${builder}"
+    grep -q 'podvm-e2e: the Docker daemon has no such file' "${builder}" ||
+      fail "${builder} has no test for /etc/mke2fs.conf any more: the way around its mount needs a new look"
+  fi
+  if [[ "${DAEMON_DEV}" != devtmpfs ]]; then
+    log "/dev of the Docker daemon is a ${DAEMON_DEV:-file system of no known kind} and not a devtmpfs: the build container of the image builder of Kata mounts a devtmpfs in this run"
+    # shellcheck disable=SC2016  # the text of the Kata script, not a variable of this one
+    sed -i 's|bash "/osbuilder/\${script_name}" -o|bash -c '"'"'mount -t devtmpfs devtmpfs /dev \&\& exec bash "$0" "$@"'"'"' "/osbuilder/${script_name}" -o|' "${builder}"
+    grep -q 'mount -t devtmpfs devtmpfs /dev' "${builder}" ||
+      fail "${builder} does not start its build script as before: the way around /dev of the daemon needs a new look"
+  fi
+}
+
 step_guest_image() {
   local out="${WORK_DIR}/kata-out"
   guest_files_given && return 0
   clone_kata_agent_tree
+  adapt_image_builder_to_daemon
   mkdir -p "${out}" "${KATA_GUEST_DIR}"
   run_logged guest-image-build.log env USE_CACHE=no make -C "${KATA_SRC}/tools/packaging/kata-deploy/local-build" rootfs-image-tarball
   tar --zstd -xf "${KATA_SRC}/tools/packaging/kata-deploy/local-build/build/kata-static-rootfs-image.tar.zst" -C "${out}"
