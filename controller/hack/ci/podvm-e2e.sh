@@ -113,6 +113,19 @@ PROFILES_IMAGE="docker.local/cwe-profiles:tilt"
 CLUSTERCTL_GITHUB_TOKEN="${GITHUB_TOKEN:-}"
 unset GITHUB_TOKEN GH_TOKEN
 
+# A CI runner is no login session: an ARC runner has no USER. The guest image
+# build of Kata reads USER and HOME with nounset, so both get the values of
+# the user database when the environment has none. The machine check looks at
+# what came out.
+if [[ -z "${USER:-}" ]]; then
+  USER="$(id -un 2>/dev/null || true)"
+  export USER
+fi
+if [[ -z "${HOME:-}" ]]; then
+  HOME="$(getent passwd "$(id -u)" 2>/dev/null | cut -d: -f6 || true)"
+  export HOME
+fi
+
 declare -A STEP_CODES=(
   [machine-check]=11 [guest-kernel]=12 [guest-image]=13 [kata-deploy-image]=14 [base-image]=15
   [images]=16 [host-cluster]=17 [kata-check]=18 [image-load]=19 [cluster-api]=20
@@ -568,6 +581,22 @@ detach_stale_loop_devices() {
     grep -E "/disks/${KIND_CLUSTER_NAME}-worker[0-9]*-(var|etcd)-[0-9]+\.img \(deleted\)" || true)
 }
 
+# What the guest image build of Kata takes from the host, in
+# tools/packaging/kata-deploy/local-build/kata-deploy-binaries-in-docker.sh of
+# its tree: the user by its name, a home directory where it makes .docker, and
+# the ID of the group docker. Each is there in a login session and can be
+# absent on a CI runner. The build stops at the first one that is missing,
+# minutes into the run, so the machine check asks for them at the start.
+check_guest_image_build_host() {
+  id -u "${USER}" >/dev/null 2>&1 ||
+    fail "the user of this run, uid $(id -u) with the name '${USER}', is not in the user database: the guest image build of Kata looks it up by name"
+  [[ -n "${HOME}" && -d "${HOME}" && -w "${HOME}" ]] ||
+    fail "HOME, '${HOME}', is not a directory that this run can write: the guest image build of Kata makes .docker there"
+  getent group docker >/dev/null ||
+    fail "this host has no group with the name docker: the guest image build of Kata reads its ID and stops without it"
+  log "guest image build: user ${USER} (uid $(id -u), gid $(id -g)), home ${HOME}, group docker with the ID $(getent group docker | cut -d: -f3)"
+}
+
 # README.md, "What the machine needs".
 step_machine_check() {
   local command docker_version busybox
@@ -587,6 +616,7 @@ step_machine_check() {
   docker info >/dev/null 2>&1 || fail "cannot reach the Docker daemon"
   [[ "$(id -u)" -eq 0 ]] || sudo -n true 2>/dev/null ||
     fail "sudo with no password is required: up.sh calls modprobe, sysctl and losetup"
+  [[ -n "${PODVM_E2E_KATA_GUEST_DIR:-}" ]] || check_guest_image_build_host
   if kind get clusters 2>/dev/null | grep -Fxq "${KIND_CLUSTER_NAME}"; then
     fail "kind cluster ${KIND_CLUSTER_NAME} already exists; delete it, or run $0 teardown with the directories of the run that made it"
   fi
