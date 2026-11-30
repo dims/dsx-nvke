@@ -207,10 +207,16 @@ FETCHING_LOGS=" guest-kernel-build.log guest-image-build.log kata-deploy-image.l
 # What a fetch fault looks like in such a log: a registry, a mirror or the
 # network failed, and not the build. The first three are the rate limit and
 # the missing layer of the Docker Hub mirror, as Docker and BuildKit print
-# them. The last is the Go proxy, as in build_with_retry of ci/backend-e2e.sh.
-FETCH_FAULT='429 Too Many Requests|toomanyrequests|httpReadSeeker: failed open|could not fetch content descriptor|TLS handshake timeout|i/o timeout|connection reset by peer|Temporary failure in name resolution|Could not resolve host|50[234] (Bad Gateway|Service Unavailable|Gateway Time-?out)|proxy\.golang\.org.*(stream error|unexpected EOF|connection reset)'
-# The seconds before the second try. The third try waits two times as long.
-FETCH_RETRY_WAIT=20
+# them. The one before the last is the Go proxy, as in build_with_retry of
+# ci/backend-e2e.sh. The last is curl with a status that says nothing about
+# the file: 429, a 5xx, or a 6xx such as the 618 that the release downloads
+# of GitHub gave to the build of the guest image. A 404 is an answer and is
+# not in it.
+FETCH_FAULT='429 Too Many Requests|toomanyrequests|httpReadSeeker: failed open|could not fetch content descriptor|TLS handshake timeout|i/o timeout|connection reset by peer|Temporary failure in name resolution|Could not resolve host|50[234] (Bad Gateway|Service Unavailable|Gateway Time-?out)|proxy\.golang\.org.*(stream error|unexpected EOF|connection reset)|The requested URL returned error: (429|5[0-9][0-9]|6[0-9][0-9])'
+# The seconds before the second, the third and the fourth try. They grow: the
+# place that serves a file can fail for some minutes, and a try right after
+# the failure can meet the same fault.
+FETCH_RETRY_WAITS=(20 60 120)
 SUITE_PID_FILE="${PRIVATE_DIR}/suite.pid"
 # The token cache of the nvkectl that the specs start. Each program that the
 # test binary starts has this directory in its environment.
@@ -376,9 +382,9 @@ limited() {
 # the step at its first try, and a command that fails three times ends it with
 # the output of the last try.
 run_logged() {
-  local name="$1" file="${STATE_DIR}/$1" rc try tries=1 from fault
+  local name="$1" file="${STATE_DIR}/$1" rc try tries=1 from fault pause
   shift
-  [[ "${FETCHING_LOGS}" != *" ${name} "* ]] || tries=3
+  [[ "${FETCHING_LOGS}" != *" ${name} "* ]] || tries=$((${#FETCH_RETRY_WAITS[@]} + 1))
   printf '%s\n' "${file}" >"${STATE_DIR}/step-log.txt"
   for ((try = 1; ; try++)); do
     from=0
@@ -389,11 +395,17 @@ run_logged() {
     ((rc != 0)) || return 0
     fault=""
     # The first fault of this try. One line can have two, and the log line
-    # below names one.
+    # below names one. For a chart it has the URL of the chart.
     ((try >= tries)) || fault="$(tail -n "+$((from + 1))" "${file}" | grep -E -o "${FETCH_FAULT}" | head -n 1 || true)"
     [[ -n "${fault}" ]] || break
-    log "WARNING: $1 ended with exit code ${rc} after a fetch fault (${fault}), try ${try} of ${tries} for ${name}; the next try starts in $((try * FETCH_RETRY_WAIT)) s"
-    sleep "$((try * FETCH_RETRY_WAIT))"
+    pause="${FETCH_RETRY_WAITS[try - 1]}"
+    # A try that cannot start inside the limit of the step is no try.
+    if ((SECONDS + pause >= STEP_DEADLINE)); then
+      log "WARNING: $1 ended with exit code ${rc} after a fetch fault (${fault}), try ${try} of ${tries} for ${name}; ${STEP_LIMIT} leaves no time for one more try"
+      break
+    fi
+    log "WARNING: $1 ended with exit code ${rc} after a fetch fault (${fault}), try ${try} of ${tries} for ${name}; the next try starts in ${pause} s"
+    sleep "${pause}"
   done
   fail "$1 ended with exit code ${rc}$( ((try == 1)) || echo " in try ${try} of ${tries}"); the end of its output is below, and all of it is in ${file}"
 }
