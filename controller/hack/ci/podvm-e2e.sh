@@ -244,8 +244,25 @@ run_logged() {
 
 # Each call of kubectl, nvkectl and the API has a limit of its own, so that a
 # call with no answer cannot hold a wait past the limit of the step.
-kh() { timeout "${CALL_LIMIT:-60}" kubectl --context "kind-${KIND_CLUSTER_NAME}" "$@"; }
-kc() { timeout "${CALL_LIMIT:-60}" kubectl --kubeconfig "${CLUSTER_KUBECONFIG}" "$@"; }
+#
+# call COMMAND...: a call of kubectl whose error output is kept when it
+# fails, with the call itself, so that print_failure_digest can show the last
+# one. The output still goes where the caller sends it.
+call() {
+  local rc=0 errors="${STATE_DIR}/call-error.txt"
+  "$@" 2>"${errors}.new" || rc=$?
+  cat "${errors}.new" >&2
+  if ((rc != 0)); then
+    {
+      printf 'exit code %s: %s\n' "${rc}" "$*" | cut -c1-400
+      cat "${errors}.new"
+    } >"${errors}"
+  fi
+  rm -f "${errors}.new"
+  return "${rc}"
+}
+kh() { call timeout "${CALL_LIMIT:-60}" kubectl --context "kind-${KIND_CLUSTER_NAME}" "$@"; }
+kc() { call timeout "${CALL_LIMIT:-60}" kubectl --kubeconfig "${CLUSTER_KUBECONFIG}" "$@"; }
 # nvkectl keeps its sites and its token cache in the private directory and not
 # in the home directory.
 nv() {
@@ -344,10 +361,13 @@ redact_diagnostics() {
 }
 
 capture() {
-  # capture <file> <command...>: best effort, one file per command, two minutes at most.
+  # capture <file> <command...>: best effort, one file per command, two minutes
+  # at most. A command that fails, as for a thing that the run had not made
+  # yet, leaves its output as <file>.failed, so that the digest of a failure
+  # shows only what is there.
   local out="${STATE_DIR}/$1"
   shift
-  timeout 120 "$@" >"${out}" 2>&1 || true
+  timeout 120 "$@" >"${out}" 2>&1 || mv -f "${out}" "${out}.failed"
 }
 
 # Every 30s: memory and disk of the machine, and the machines of Cluster API
@@ -390,6 +410,8 @@ stop_state_monitor() {
 digest() {
   local title="$1" file="${STATE_DIR}/$2" lines="$3" pattern="${4:-}"
   [[ -s "${file}" ]] || return 0
+  # A list with nothing in it is no section.
+  grep -q -v '^No resources found' "${file}" || return 0
   printf '[podvm-e2e] ---- %s (%s)\n' "${title}" "$2"
   # Long lines are cut, so that one line of JSON does not fill the job log.
   if [[ -n "${pattern}" ]]; then
@@ -409,6 +431,7 @@ print_failure_digest() {
     step_log="$(cat "${STATE_DIR}/step-log.txt")"
     digest "the end of the output of the step" "${step_log#"${STATE_DIR}"/}" 80
   fi
+  digest "the last call of kubectl that failed, and what it said" call-error.txt 15
   digest "pods of the host cluster that do not run" host-pods-not-running.txt 30
   digest "what Kubernetes says about them" host-pods-not-running-describe.txt 60 'Warning|Failed|Error|BackOff|Unhealthy|FailedScheduling|FailedMount|^Name:|State:|Reason:|Message:'
   digest "the last events of the host cluster that are not Normal" host-events.txt 25 'Warning|Failed|Error|BackOff'
@@ -421,7 +444,8 @@ print_failure_digest() {
   digest "errors of the provider" podvm-provider.log 15 'error|fail'
   digest "errors of CAPNICo" capnico-controller.log 15 'error|fail'
   digest "the end of the log of the simulator" nico-sim.log 20
-  digest "Kata on the first kind worker" "kata/${KIND_CLUSTER_NAME}-worker.txt" 25 'error|fail|warn|kernel|image|hypervisor'
+  digest "the pods of kata-deploy" kata-deploy-pods.txt 8
+  digest "errors of Kata and its hypervisor on the first kind worker" "kata/${KIND_CLUSTER_NAME}-worker-journal.txt" 20 'error|fail'
   printf '[podvm-e2e] ==== end of the diagnostics of the failure, all of them are in %s\n' "${STATE_DIR}"
 }
 
@@ -558,6 +582,7 @@ collect_diagnostics() {
     # README.md names these logs for a volume that does not come. The pods
     # write nothing in a run with no fault.
     capture local-static-provisioner.log "${host[@]}" -n local-static-provisioner logs --selector app.kubernetes.io/instance=local-static-provisioner --all-containers --prefix --timestamps --tail=-1 --max-log-requests 20
+    capture kata-deploy-pods.txt "${host[@]}" -n kube-system get pods --selector name=kata-deploy -o wide
     capture kata-deploy.log "${host[@]}" -n kube-system logs --selector name=kata-deploy --all-containers --prefix --timestamps --tail=-1 --max-log-requests 20
     capture multus.log "${host[@]}" -n kube-system logs daemonset/kube-multus-ds --all-containers --prefix --timestamps --tail=-1
     capture metallb.log "${host[@]}" -n metallb-system logs --selector app.kubernetes.io/name=metallb --all-containers --prefix --timestamps --tail=200 --max-log-requests 20
@@ -617,7 +642,9 @@ collect_diagnostics() {
         echo "=== pods and containers of the node"; crictl pods 2>&1; crictl ps -a 2>&1
         echo "=== processes of Kata"; ps -eo pid,etimes,rss,args 2>&1 | grep -E "cloud-hypervisor|containerd-shim-kata|qemu-system" | grep -v grep | cut -c1-300
         echo "=== loop devices and the links of the volumes"; ls -l /mnt/podvm-disks 2>&1
-        echo "=== the journal of Kata and the hypervisor, last 300 lines"; journalctl --no-pager --output short-iso -t kata -t containerd-shim-kata-v2 -t cloud-hypervisor --lines 300 2>&1'
+        echo "=== loop devices of the node"; ls /dev | grep -c "^loop"'
+      capture "kata/${node}-journal.txt" docker exec "${node}" journalctl --no-pager --output short-iso \
+        -t kata -t containerd-shim-kata-v2 -t cloud-hypervisor --lines 400
     done
     timeout 300 kind export logs --name "${KIND_CLUSTER_NAME}" "${STATE_DIR}/kind-logs" >/dev/null 2>&1
   fi
