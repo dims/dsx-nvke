@@ -1,0 +1,1210 @@
+#!/usr/bin/env bash
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+#
+# PodVM E2E lane: a kind host cluster with Kata, Multus, MetalLB and block
+# volumes (hack/podvm-kind), the NVKE controller from the podvm-e2e deploy path,
+# CAPNICo from source and the NICo simulator on the host. The tenant cluster has
+# three control plane nodes as Kata pods and workers as containers of the
+# simulator.
+#
+# The script runs the pages of the kind host cluster with no person:
+# hack/podvm-kind/README.md, sections 1 to 7, and scenarios 1, 2, 3, 8 and 10 of
+# hack/podvm-kind/SCENARIOS.md. A command here is the command of the page. Where
+# it is not, a comment says why.
+#
+# Runs on the host, not in ci/backend-e2e.sh's container: up.sh needs modprobe,
+# losetup and docker exec into the kind nodes, and the simulator is a process of
+# the host that makes the workers through the Docker daemon.
+#
+# Usage:
+#   podvm-e2e.sh            the whole run, then the tear down of what the run made
+#   podvm-e2e.sh teardown   only the tear down, for a run that was killed. It removes
+#                           the kind cluster of that name, whoever made it, as down.sh does
+#
+# Environment:
+#   NKE_E2E_STATE_DIR         diagnostics directory, the one that a workflow uploads
+#                             (default: controller/.local/podvm-e2e/<run>)
+#   NKE_E2E_RUN_ID            names the two directories (default: GITHUB_RUN_ID or local-<pid>)
+#   NKE_E2E_KEEP              non-empty keeps the host cluster, the simulator and the port forward on exit
+#   NKE_E2E_DOCKERHUB_MIRROR  registry host that the pulls from Docker Hub go through
+#   PODVM_E2E_WORK_DIR        builds, guest files, volumes and kubeconfigs, never uploaded
+#                             (default: controller/.local/podvm-e2e-work/<run>)
+#   PODVM_E2E_KATA_GUEST_DIR  a directory with vmlinux and kata-containers.img. When it is set,
+#                             the two guest builds do not run
+#   PODVM_E2E_SCENARIOS       the scenarios to run, out of "1 2 3 8 10" (default: all five)
+#   PODVM_E2E_RUN_LIMIT       minutes after which the run stops itself (default: 75)
+#   CAPNICO_SOURCE_DIR        a writable copy of the CAPNICo module (default: a copy of the Go module)
+#   GITHUB_TOKEN              for clusterctl, which reads provider manifests through the GitHub API.
+#                             No other program of the run gets it
+#
+# Exit codes: 0 passed, 1 a fault outside a step, and one code for each step. The
+# last line of the output names the step too.
+#   11 machine-check       16 images             21 capnico-sim         26 scenario-3
+#   12 guest-kernel        17 host-cluster       22 management-plane    27 scenario-8-add
+#   13 guest-image         18 kata-check         23 api-access          28 scenario-8-delete
+#   14 kata-deploy-image   19 image-load         24 scenario-1          29 scenario-8-reboot
+#   15 base-image          20 cluster-api        25 scenario-2          30 scenario-10
+#                                                                       31 teardown
+#
+# No shell trace anywhere: a trace writes the token of the API into the log.
+
+set -Eeuo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+CONTROLLER_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
+WORKSPACE_ROOT="$(cd "${CONTROLLER_ROOT}/.." && pwd)"
+PODVM_KIND_DIR="${CONTROLLER_ROOT}/hack/podvm-kind"
+# shellcheck source=controller/hack/backend-e2e-lib.sh
+source "${CONTROLLER_ROOT}/hack/backend-e2e-lib.sh"
+# The Kata trees of the guest kernel and of the guest image.
+# shellcheck source=controller/hack/podvm-kind/kata-guest-source.sh
+source "${PODVM_KIND_DIR}/kata-guest-source.sh"
+# The pages run their commands from the repository root.
+cd "${WORKSPACE_ROOT}"
+
+MODE="${1:-run}"
+RUN_ID="${NKE_E2E_RUN_ID:-${GITHUB_RUN_ID:-local-$$}}"
+RUN_ID="${RUN_ID//[^a-zA-Z0-9_.-]/-}"
+STATE_DIR="${NKE_E2E_STATE_DIR:-${CONTROLLER_ROOT}/.local/podvm-e2e/${RUN_ID}}"
+DIAGNOSTICS_MARKER="${STATE_DIR}/SAFE_TO_UPLOAD"
+# Everything that is not a diagnostic: the Kata trees, the guest files, the
+# files of the volumes and the bundles. redact_diagnostics rewrites each file
+# of the state directory, so none of these may be there.
+WORK_DIR="${PODVM_E2E_WORK_DIR:-${CONTROLLER_ROOT}/.local/podvm-e2e-work/${RUN_ID}}"
+# Kubeconfigs and the token cache of nvkectl. The tear down removes it.
+PRIVATE_DIR="${WORK_DIR}/private"
+KEEP="${NKE_E2E_KEEP:-}"
+SCENARIOS="${PODVM_E2E_SCENARIOS:-1 2 3 8 10}"
+RUN_LIMIT_MINUTES="${PODVM_E2E_RUN_LIMIT:-75}"
+export KIND_CLUSTER_NAME="${KIND_CLUSTER_NAME:-podvm}"
+# up.sh and down.sh read these three.
+export PODVM_KIND_STATE_DIR="${WORK_DIR}/podvm-kind"
+export KATA_GUEST_DIR="${PODVM_E2E_KATA_GUEST_DIR:-${WORK_DIR}/kata-guest}"
+export NKE_E2E_DOCKERHUB_MIRROR="${NKE_E2E_DOCKERHUB_MIRROR:-}"
+# kind writes the context of the host cluster here and not into ~/.kube/config,
+# so a runner or a machine of a person keeps its own file.
+export KUBECONFIG="${PRIVATE_DIR}/kubeconfig"
+# The simulator needs cgo for sqlite; without it the binary fails at the first query.
+export CGO_ENABLED="${CGO_ENABLED:-1}"
+UP="${PODVM_KIND_DIR}/up.sh"
+DOWN="${PODVM_KIND_DIR}/down.sh"
+KATA_SRC="${WORK_DIR}/kata-containers"
+NVKECTL_BIN="${WORKSPACE_ROOT}/cli/bin/nvkectl"
+SIM_PID_FILE="${PODVM_KIND_STATE_DIR}/nico-sim/nico-sim.pid"
+PORT_FORWARD_PID_FILE="${PRIVATE_DIR}/port-forward.pid"
+# The names of the pages: the example cluster, its address, the node network
+# and the label that the simulator gives each worker container.
+CLUSTER=podvm-example
+CLUSTER_ENDPOINT=172.28.255.220
+CLUSTER_KUBECONFIG="${PRIVATE_DIR}/${CLUSTER}.kubeconfig"
+POD_NAMESPACE=podvm-clusters
+NODE_NETWORK=podvm-nodenet
+WORKER_LABEL=nvidia.com/nico-containers.managed=true
+WORKER_NAME_LABEL=nvidia.com/nico-containers.instance-name
+BASE_NODE_IMAGE="cwe-capd-kindest-node:local"
+NODE_IMAGE="podvm-node:local"
+CONTROLLER_IMAGE="nvke-controller:local"
+PROVIDER_IMAGE="cluster-api-provider-podvm:latest"
+PROFILES_IMAGE="docker.local/cwe-profiles:tilt"
+
+# clusterctl alone gets the token. The guest image build runs the code of a
+# Kata tree in containers and hands GITHUB_TOKEN and GH_TOKEN to them.
+CLUSTERCTL_GITHUB_TOKEN="${GITHUB_TOKEN:-}"
+unset GITHUB_TOKEN GH_TOKEN
+
+declare -A STEP_CODES=(
+  [machine-check]=11 [guest-kernel]=12 [guest-image]=13 [kata-deploy-image]=14 [base-image]=15
+  [images]=16 [host-cluster]=17 [kata-check]=18 [image-load]=19 [cluster-api]=20
+  [capnico-sim]=21 [management-plane]=22 [api-access]=23 [scenario-1]=24 [scenario-2]=25
+  [scenario-3]=26 [scenario-8-add]=27 [scenario-8-delete]=28 [scenario-8-reboot]=29
+  [scenario-10]=30 [teardown]=31
+)
+CURRENT_STEP=""
+STEP_DEADLINE=0
+STEP_LIMIT=""
+RUN_DEADLINE=0
+WAIT_STATE=""
+HOST_ARCH=""
+# A run removes only what it made: a kind cluster of the same name that was
+# there before the run stays.
+HOST_CLUSTER_OWNED=false
+SIM_OWNED=false
+STATE_MONITOR_PID=""
+PORT_FORWARD_PID=""
+PORT_FORWARD_RESTARTS=0
+API_PORT=""
+API=""
+TOKEN=""
+
+log() { printf '[podvm-e2e] %s %s\n' "$(date -u +%H:%M:%S)" "$*"; }
+# The first message goes to a file too: a step can fail in a subshell, which
+# takes its variables with it.
+fail() {
+  log "ERROR: ${CURRENT_STEP:+${CURRENT_STEP}: }$*" >&2
+  [[ -e "${STATE_DIR}/failure.txt" ]] || printf '%s\n' "$*" >"${STATE_DIR}/failure.txt" 2>/dev/null
+  exit "${STEP_CODES[${CURRENT_STEP:-none}]:-1}"
+}
+# A command that ends a step with no message of this script.
+on_error() {
+  [[ -e "${STATE_DIR}/failure.txt" ]] ||
+    printf 'line %s: %s ended with an error\n' "$1" "${2%%$'\n'*}" >"${STATE_DIR}/failure.txt" 2>/dev/null
+}
+require_command() {
+  command -v "$1" >/dev/null 2>&1 || fail "$1 is required"
+}
+as_root() { if [[ "$(id -u)" -eq 0 ]]; then "$@"; else sudo "$@"; fi; }
+wants() { [[ " ${SCENARIOS} " == *" $1 "* ]]; }
+
+# ── Time limits ─────────────────────────────────────────────────────────────
+
+# run_step NAME MINUTES FUNCTION: one step with its limit. The limit of the
+# whole run cuts the limit of a late step.
+run_step() {
+  local name="$1" minutes="$2" fn="$3" started=${SECONDS} elapsed
+  CURRENT_STEP="${name}"
+  STEP_DEADLINE=$((SECONDS + minutes * 60))
+  STEP_LIMIT="the limit of the step, ${minutes} min"
+  if ((STEP_DEADLINE > RUN_DEADLINE)); then
+    STEP_DEADLINE=${RUN_DEADLINE}
+    STEP_LIMIT="the limit of the whole run, ${RUN_LIMIT_MINUTES} min"
+  fi
+  ((SECONDS < RUN_DEADLINE)) || fail "the run reached ${STEP_LIMIT} before this step"
+  log "step ${name}: start, limit ${minutes} min"
+  "${fn}"
+  elapsed=$((SECONDS - started))
+  printf '%s\t%s\t%s\n' "${name}" "${elapsed}" "$((minutes * 60))" >>"${STATE_DIR}/step-times.tsv"
+  log "step ${name}: passed in ${elapsed} s, limit ${minutes} min"
+  CURRENT_STEP=""
+}
+
+# limited COMMAND...: a program of the step, under what is left of the limit of
+# the step. Not for a shell function: timeout runs a program.
+limited() {
+  local left=$((STEP_DEADLINE - SECONDS)) rc=0
+  ((left > 0)) || fail "${STEP_LIMIT} passed before $1 started"
+  timeout --kill-after=30 "${left}" "$@" || rc=$?
+  if ((rc == 124 || rc == 137)); then
+    fail "$1 did not end within ${STEP_LIMIT}"
+  fi
+  return "${rc}"
+}
+
+# run_logged FILE COMMAND...: the same, with the output in a file of the
+# diagnostics. The end of the file goes to the log when the command fails.
+run_logged() {
+  local file="${STATE_DIR}/$1" rc=0
+  shift
+  limited "$@" >>"${file}" 2>&1 || rc=$?
+  if ((rc != 0)); then
+    tail -n 60 "${file}" >&2
+    fail "$1 ended with exit code ${rc}; its output is in ${file}"
+  fi
+}
+
+# Each call of kubectl, nvkectl and the API has a limit of its own, so that a
+# call with no answer cannot hold a wait past the limit of the step.
+kh() { timeout "${CALL_LIMIT:-60}" kubectl --context "kind-${KIND_CLUSTER_NAME}" "$@"; }
+kc() { timeout "${CALL_LIMIT:-60}" kubectl --kubeconfig "${CLUSTER_KUBECONFIG}" "$@"; }
+# nvkectl keeps its sites and its token cache in the private directory and not
+# in the home directory.
+nv() {
+  XDG_CONFIG_HOME="${PRIVATE_DIR}/nvkectl" XDG_CACHE_HOME="${PRIVATE_DIR}/nvkectl" \
+    timeout "${CALL_LIMIT:-120}" "${NVKECTL_BIN}" "$@"
+}
+api() { curl -sS --max-time 30 -H "Authorization: Bearer ${TOKEN}" "$@"; }
+# The helper nodes of SCENARIOS.md: one line for each node, with its ID, name,
+# address, true for a control plane node, and the status of kubernetesReady.
+nodes() {
+  api "${API}/api/nodes?clusterName=${CLUSTER}" |
+    jq -r '.nodes[] | [.id, .name, .ip, .controlPlane, .conditions.kubernetesReady.status] | @tsv'
+}
+# A token lasts one hour, so each scenario takes a new one.
+new_token() { TOKEN="$(kh -n nke-clients create token nke-client --audience https://nke.tilt.local 2>/dev/null)"; }
+fresh_token() {
+  local attempt
+  for attempt in 1 2 3; do
+    new_token && return 0
+    sleep $((attempt * 5))
+  done
+  fail "the host cluster gave no token for the API"
+}
+
+# wait_guard: what must hold in each look of a wait. The simulator has no
+# supervisor: when it is gone, a wait for a worker would run to its limit.
+wait_guard() {
+  local out
+  if [[ "${SIM_OWNED}" == true ]] && ! out="$("${UP}" sim-check 2>&1)"; then
+    fail "the NICo simulator ended during the step: ${out}"
+  fi
+  if [[ -n "${PORT_FORWARD_PID}" ]] && ! kill -0 "${PORT_FORWARD_PID}" 2>/dev/null; then
+    ((PORT_FORWARD_RESTARTS < 3)) || fail "the port forward to the API ended four times"
+    PORT_FORWARD_RESTARTS=$((PORT_FORWARD_RESTARTS + 1))
+    log "WARNING: the port forward to the API ended; starting it again (${PORT_FORWARD_RESTARTS} of 3)"
+    start_port_forward
+  fi
+}
+
+# wait_for WHAT SECONDS PREDICATE...: look every SECONDS until the predicate
+# holds. The limit is the limit of the step. A predicate says what it saw in
+# WAIT_STATE, and the message of a wait that fails has it.
+wait_for() {
+  local what="$1" interval="$2" started=${SECONDS} told=${SECONDS}
+  shift 2
+  WAIT_STATE=""
+  while true; do
+    wait_guard
+    if "$@"; then
+      log "${what}: after $((SECONDS - started)) s"
+      return 0
+    fi
+    ((SECONDS < STEP_DEADLINE)) ||
+      fail "${what}: not so after $((SECONDS - started)) s, at ${STEP_LIMIT}. Last look: ${WAIT_STATE:-nothing}"
+    if ((SECONDS - told >= 60)); then
+      told=${SECONDS}
+      log "waiting, ${what}: $((SECONDS - started)) s. Last look: ${WAIT_STATE:-nothing}"
+    fi
+    sleep "${interval}"
+  done
+}
+
+# ── Diagnostics and cleanup ─────────────────────────────────────────────────
+
+# Same redaction as ci/nico-vms-e2e.sh, with one more rule for a service
+# account token. Fails closed: a leftover match means no SAFE_TO_UPLOAD marker.
+redact_diagnostics() {
+  local file
+  local -a files=()
+  while IFS= read -r -d '' file; do
+    files+=("${file}")
+    sed -E -i.bak \
+      -e 's/[a-z0-9]{6}\.[a-z0-9]{16}/REDACTED-KUBEADM-TOKEN/g' \
+      -e 's/(--certificate-key[=[:space:]]+)[0-9a-fA-F]{64}/\1REDACTED/g' \
+      -e 's/(discovery-token-ca-cert-hash[=[:space:]]+sha256:)[0-9a-fA-F]{64}/\1REDACTED/g' \
+      -e 's/((apiEncryptionKey|api_encryption_key|certificateKey|certificate_key|client-key-data)[" ]*[:=][" ]*)[^",[:space:]]+/\1REDACTED/g' \
+      -e 's/((spireJoinToken|spire_join_token|joinToken|join_token)[" ]*[:=][" ]*)[^",[:space:]]+/\1REDACTED/g' \
+      -e 's/(-joinToken[=[:space:]]+)[^[:space:]]+/\1REDACTED/g' \
+      -e 's/eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/REDACTED-JWT/g' \
+      "${file}" || return 1
+    rm -f "${file}.bak"
+  done < <(find "${STATE_DIR}" -type f -print0)
+  ((${#files[@]} > 0)) || return 0
+  if grep -EIl \
+    -e '[a-z0-9]{6}\.[a-z0-9]{16}' \
+    -e 'certificate-key[=[:space:]]+[0-9a-fA-F]{64}' \
+    -e 'discovery-token-ca-cert-hash[=[:space:]]+sha256:[0-9a-fA-F]{64}' \
+    -e '(apiEncryptionKey|api_encryption_key|certificateKey|certificate_key|client-key-data)[" ]*[:=][" ]*[A-Za-z0-9+/=]{20,}' \
+    -e '(spireJoinToken|spire_join_token|joinToken|join_token)[" ]*[:=][" ]*[^",[:space:]]{12,}' \
+    -e '-joinToken[=[:space:]]+[^[:space:]]{12,}' \
+    -e 'eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}' \
+    -- "${files[@]}" >/dev/null; then
+    return 1
+  fi
+  return 0
+}
+
+capture() {
+  # capture <file> <command...>: best effort, one file per command, two minutes at most.
+  local out="${STATE_DIR}/$1"
+  shift
+  timeout 120 "$@" >"${out}" 2>&1 || true
+}
+
+# Every 30s: memory and disk of the machine, and the machines of Cluster API
+# with the reason of the provider. A snapshot at the end does not show the
+# highest use, and it does not show a machine that waited and went on.
+start_state_monitor() {
+  (
+    while true; do
+      captured_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+      printf '=== %s memory MB (total used free shared cache available), disk MB of %s (used available), load\n' \
+        "${captured_at}" "${WORK_DIR}"
+      free -m | awk 'NR == 2 {print $2, $3, $4, $5, $6, $7}'
+      df -m --output=used,avail "${WORK_DIR}" 2>/dev/null | tail -n 1
+      cut -d' ' -f1-3 /proc/loadavg
+      # The kubeconfig of the run is there from the start of the host cluster on.
+      if [[ -s "${KUBECONFIG}" ]]; then
+        printf '=== %s machines\n' "${captured_at}"
+        timeout 20 kubectl --context "kind-${KIND_CLUSTER_NAME}" get machines -A --no-headers 2>/dev/null ||
+          printf '(no machine list)\n'
+        timeout 20 kubectl --context "kind-${KIND_CLUSTER_NAME}" get podvmmachines -A --no-headers \
+          -o custom-columns='NAME:.metadata.name,POD:.status.podName,REASON:.status.conditions[?(@.type=="Ready")].reason' \
+          2>/dev/null || printf '(no PodVMMachine list)\n'
+        printf '=== %s containers: %s\n' "${captured_at}" "$(docker ps -q 2>/dev/null | wc -l)"
+      fi
+      sleep 30
+    done
+  ) >>"${STATE_DIR}/state-timeline.log" 2>&1 &
+  STATE_MONITOR_PID=$!
+}
+
+stop_state_monitor() {
+  [[ -n "${STATE_MONITOR_PID}" ]] || return 0
+  kill "${STATE_MONITOR_PID}" >/dev/null 2>&1 || true
+  wait "${STATE_MONITOR_PID}" >/dev/null 2>&1 || true
+  STATE_MONITOR_PID=""
+}
+
+collect_diagnostics() {
+  local -a host=(kubectl --context "kind-${KIND_CLUSTER_NAME}")
+  local pod name
+  mkdir -p "${STATE_DIR}"
+  capture docker-ps.txt docker ps --all --no-trunc
+  capture docker-networks.txt docker network ls
+  capture loop-devices.txt losetup --list --output NAME,BACK-FILE,DIO
+  capture memory.txt free -m
+  capture disk.txt df -h "${WORK_DIR}"
+  # The log of the simulator, which README.md names for a worker that does not come.
+  cp -f "${PODVM_KIND_STATE_DIR}/nico-sim/nico-sim.log" "${STATE_DIR}/nico-sim.log" 2>/dev/null
+  # Console, units and journal of each worker container, before the tear down removes it.
+  # shellcheck disable=SC2016  # the inner shell expands its own arguments
+  timeout 300 bash -c 'source "$1" && e2e_collect_node_diagnostics "$2" "$3"' _ \
+    "${CONTROLLER_ROOT}/hack/backend-e2e-lib.sh" "${STATE_DIR}/workers" "${BASE_NODE_IMAGE}" >/dev/null 2>&1
+
+  # Not from a kind cluster of the same name that the run did not make.
+  if [[ "${HOST_CLUSTER_OWNED}" == true ]] &&
+    kind get clusters 2>/dev/null | grep -Fxq "${KIND_CLUSTER_NAME}" &&
+    timeout 30 "${host[@]}" cluster-info >/dev/null 2>&1; then
+    capture host-nodes.txt "${host[@]}" get nodes -o wide
+    capture host-pods.txt "${host[@]}" get pods -A -o wide
+    capture host-events.txt "${host[@]}" get events -A --sort-by=.lastTimestamp
+    capture host-volumes.txt "${host[@]}" get pv,pvc -A -o wide
+    capture helm-list.txt helm --kube-context "kind-${KIND_CLUSTER_NAME}" list --all-namespaces --all
+    capture nvke-controller.log "${host[@]}" -n nvke-controller logs deployment/nvke-controller --all-containers --tail=-1
+    capture podvm-provider.log "${host[@]}" -n podvm-system logs deployment/podvm-controller-manager --all-containers --tail=-1
+    capture capnico-controller.log "${host[@]}" -n capnico-system logs deployment/controller-manager --all-containers --tail=-1
+    capture capi-controller.log "${host[@]}" -n capi-system logs deployment/capi-controller-manager --all-containers --tail=-1
+    capture capi-kubeadm-bootstrap-controller.log "${host[@]}" -n capi-kubeadm-bootstrap-system logs deployment/capi-kubeadm-bootstrap-controller-manager --all-containers --tail=-1
+    # README.md names these logs for a volume that does not come.
+    capture local-static-provisioner.log "${host[@]}" -n local-static-provisioner logs --selector app.kubernetes.io/instance=local-static-provisioner --all-containers --prefix --tail=-1 --max-log-requests 20
+    capture capi-resources.yaml "${host[@]}" get clusters,machinedeployments,machinesets,machines,kubeadmconfigs -A -o yaml
+    capture capi-describe.txt "${host[@]}" describe clusters,machinedeployments,machines -A
+    capture provider-resources.yaml "${host[@]}" get podvmclusters,podvmmachines,podvmmachinetemplates,nicomachines,nicomachinetemplates -A -o yaml
+    # The reason of the provider for each machine, the first look of SCENARIOS.md at a fault.
+    capture podvmmachine-reasons.txt "${host[@]}" get podvmmachines -A \
+      -o custom-columns='NAME:.metadata.name,POD:.status.podName,REASON:.status.conditions[?(@.type=="Ready")].reason'
+    # The journal of a node is in memory and is gone with its pod, so it is read now.
+    capture control-plane-pods.txt "${host[@]}" -n "${POD_NAMESPACE}" get pods,pvc,service -o wide
+    capture control-plane-pods-describe.txt "${host[@]}" -n "${POD_NAMESPACE}" describe pods
+    mkdir -p "${STATE_DIR}/control-plane-pods"
+    while IFS= read -r pod; do
+      [[ -n "${pod}" ]] || continue
+      name="${pod#pod/}"
+      capture "control-plane-pods/${name}.log" "${host[@]}" -n "${POD_NAMESPACE}" logs "${name}" --all-containers --tail=-1
+      capture "control-plane-pods/${name}-journal.txt" "${host[@]}" -n "${POD_NAMESPACE}" exec "${name}" -- journalctl --no-pager --lines 3000
+    done < <(timeout 30 "${host[@]}" -n "${POD_NAMESPACE}" get pods -o name 2>/dev/null)
+    if [[ -s "${CLUSTER_KUBECONFIG}" ]]; then
+      capture tenant-nodes.txt kubectl --kubeconfig "${CLUSTER_KUBECONFIG}" get nodes -o wide
+      capture tenant-pods.txt kubectl --kubeconfig "${CLUSTER_KUBECONFIG}" get pods -A -o wide
+      capture tenant-events.txt kubectl --kubeconfig "${CLUSTER_KUBECONFIG}" get events -A --sort-by=.lastTimestamp
+    fi
+    if [[ -n "${API}" && -n "${TOKEN}" ]]; then
+      api "${API}/api/clusters" >"${STATE_DIR}/api-clusters.json" 2>&1
+      api "${API}/api/nodes?clusterName=${CLUSTER}" >"${STATE_DIR}/api-nodes.json" 2>&1
+    fi
+    timeout 300 kind export logs --name "${KIND_CLUSTER_NAME}" "${STATE_DIR}/kind-logs" >/dev/null 2>&1
+  fi
+  return 0
+}
+
+stop_port_forward() {
+  local pid=""
+  [[ -s "${PORT_FORWARD_PID_FILE}" ]] && pid="$(cat "${PORT_FORWARD_PID_FILE}")"
+  # Only a kubectl port-forward: after a run that was killed the number can
+  # belong to another process.
+  if [[ -n "${pid}" ]] && grep -qa 'port-forward' "/proc/${pid}/cmdline" 2>/dev/null; then
+    kill "${pid}" 2>/dev/null
+    for _ in $(seq 1 10); do
+      kill -0 "${pid}" 2>/dev/null || break
+      sleep 1
+    done
+    kill -KILL "${pid}" 2>/dev/null
+  fi
+  rm -f "${PORT_FORWARD_PID_FILE}"
+  PORT_FORWARD_PID=""
+}
+
+# The tear down of README.md, "Clean up", and then a look for what a run must
+# not leave on a runner that the next job gets: the kind cluster, the node
+# network, the simulator, the port forward and the loop devices of the
+# volumes. It does not delete the tenant cluster through the API first: down.sh
+# removes the worker containers, and the rest of the cluster is in the kind
+# nodes.
+teardown() {
+  local sim_pid="" leftovers=() line
+  stop_port_forward
+  # kind takes the context of the cluster out of the kubeconfig of the run.
+  mkdir -p "${PRIVATE_DIR}"
+  [[ -s "${SIM_PID_FILE}" ]] && sim_pid="$(cat "${SIM_PID_FILE}")"
+  timeout 170 "${DOWN}" || leftovers+=("down.sh ended with an error")
+  if [[ -n "${sim_pid}" ]]; then
+    for _ in $(seq 1 10); do
+      kill -0 "${sim_pid}" 2>/dev/null || break
+      sleep 1
+    done
+    if kill -0 "${sim_pid}" 2>/dev/null && grep -qa 'nico-sim' "/proc/${sim_pid}/cmdline" 2>/dev/null; then
+      kill -KILL "${sim_pid}" 2>/dev/null
+      leftovers+=("the simulator process ${sim_pid} did not end and was killed")
+    fi
+  fi
+  if kind get clusters 2>/dev/null | grep -Fxq "${KIND_CLUSTER_NAME}"; then
+    leftovers+=("the kind cluster ${KIND_CLUSTER_NAME}")
+  fi
+  if docker network inspect "${NODE_NETWORK}" >/dev/null 2>&1; then
+    leftovers+=("the Docker network ${NODE_NETWORK}")
+  fi
+  while IFS= read -r line; do
+    [[ -n "${line}" ]] && leftovers+=("the worker container ${line}")
+  done < <(docker ps --all --filter "label=${WORKER_LABEL}" --filter "network=${NODE_NETWORK}" --format '{{.Names}}' 2>/dev/null)
+  while IFS= read -r line; do
+    [[ -n "${line}" ]] && leftovers+=("the loop device ${line}")
+  done < <(losetup --list --noheadings --output NAME,BACK-FILE 2>/dev/null | grep -F "${PODVM_KIND_STATE_DIR}/disks/" || true)
+  # The kubeconfigs and the token cache of nvkectl are of a cluster that is gone.
+  [[ -n "${WORK_DIR}" ]] && rm -rf "${PRIVATE_DIR}"
+  if ((${#leftovers[@]} > 0)); then
+    for line in "${leftovers[@]}"; do
+      log "ERROR: left after the tear down: ${line}" >&2
+    done
+    [[ -e "${STATE_DIR}/failure.txt" ]] ||
+      printf '%s thing(s) left after the tear down, first: %s\n' "${#leftovers[@]}" "${leftovers[0]}" >"${STATE_DIR}/failure.txt"
+    return 1
+  fi
+  log "tear down: no kind cluster, no network ${NODE_NETWORK}, no simulator, no loop device of the run"
+}
+
+finish() {
+  local rc=$? failed_step="${CURRENT_STEP}" started name elapsed limit failure
+  trap - EXIT ERR INT TERM
+  set +eE
+  if ((rc != 0)) && [[ -n "${failed_step}" ]]; then
+    rc="${STEP_CODES[${failed_step}]:-1}"
+  fi
+  mkdir -p "${STATE_DIR}"
+  stop_state_monitor
+  log "collecting diagnostics into ${STATE_DIR}"
+  collect_diagnostics
+
+  if redact_diagnostics; then
+    touch "${DIAGNOSTICS_MARKER}"
+  else
+    log "diagnostic redaction failed; refusing to mark the state directory safe to upload" >&2
+    [[ -e "${STATE_DIR}/failure.txt" ]] || echo "the redaction of the diagnostics failed" >"${STATE_DIR}/failure.txt"
+    ((rc == 0)) && rc=1
+  fi
+
+  if [[ -n "${KEEP}" ]]; then
+    log "NKE_E2E_KEEP set: leaving the kind cluster ${KIND_CLUSTER_NAME}, the simulator and the port forward (${API:-none})"
+  elif [[ "${HOST_CLUSTER_OWNED}" != true ]]; then
+    log "the run made no host cluster: nothing to tear down"
+    [[ -n "${WORK_DIR}" ]] && rm -rf "${PRIVATE_DIR}"
+  else
+    CURRENT_STEP=teardown
+    started=${SECONDS}
+    if teardown; then
+      printf 'teardown\t%s\t180\n' "$((SECONDS - started))" >>"${STATE_DIR}/step-times.tsv"
+    elif ((rc == 0)); then
+      rc="${STEP_CODES[teardown]}"
+      failed_step=teardown
+    fi
+  fi
+
+  if [[ -s "${STATE_DIR}/step-times.tsv" ]]; then
+    log "the time of each step, with its limit:"
+    while IFS=$'\t' read -r name elapsed limit; do
+      printf '[podvm-e2e]   %-18s %5s s of %5s s\n' "${name}" "${elapsed}" "${limit}"
+    done <"${STATE_DIR}/step-times.tsv"
+  fi
+  if ((rc == 0)); then
+    log "PASSED; diagnostics in ${STATE_DIR}"
+  else
+    failure="$(head -n 1 "${STATE_DIR}/failure.txt" 2>/dev/null)"
+    log "FAILED in step ${failed_step:-none} (exit ${rc}): ${failure:-a command ended with an error, the lines above have it}; diagnostics in ${STATE_DIR}" >&2
+  fi
+  exit "${rc}"
+}
+
+# ── The tear down alone ─────────────────────────────────────────────────────
+# For a run that was killed before its own tear down, as a job that passed its
+# limit. It keeps what it can of the diagnostics first.
+if [[ "${MODE}" == teardown ]]; then
+  set +e
+  mkdir -p "${STATE_DIR}"
+  HOST_CLUSTER_OWNED=true
+  if [[ ! -f "${DIAGNOSTICS_MARKER}" ]]; then
+    log "no finished run in ${STATE_DIR}: collecting diagnostics before the tear down"
+    collect_diagnostics
+    if redact_diagnostics; then
+      touch "${DIAGNOSTICS_MARKER}"
+    else
+      log "diagnostic redaction failed; refusing to mark the state directory safe to upload" >&2
+    fi
+  fi
+  CURRENT_STEP=teardown
+  if teardown; then
+    exit 0
+  fi
+  log "FAILED in step teardown (exit ${STEP_CODES[teardown]}): $(head -n 1 "${STATE_DIR}/failure.txt" 2>/dev/null); diagnostics in ${STATE_DIR}" >&2
+  exit "${STEP_CODES[teardown]}"
+fi
+[[ "${MODE}" == run ]] || { echo "usage: $0 [teardown]" >&2; exit 1; }
+
+trap finish EXIT
+trap 'on_error "${LINENO}" "${BASH_COMMAND}"' ERR
+trap 'fail "the run got a signal"' INT TERM
+
+# ── Steps ───────────────────────────────────────────────────────────────────
+
+# The loop devices of the volumes belong to the kernel of the machine and not
+# to the runner. A job that was killed leaves them, each on a file that is
+# deleted with the work directory of that job, and the kernel keeps the file
+# until the device is detached.
+detach_stale_loop_devices() {
+  local device rest
+  while read -r device rest; do
+    [[ "${device}" == /dev/loop* ]] || continue
+    log "detaching ${device}, a loop device of an earlier run: ${rest}"
+    as_root losetup --detach "${device}" || true
+  done < <(losetup --list --noheadings --output NAME,BACK-FILE 2>/dev/null |
+    grep -E "/disks/${KIND_CLUSTER_NAME}-worker[0-9]*-(var|etcd)-[0-9]+\.img \(deleted\)" || true)
+}
+
+# README.md, "What the machine needs".
+step_machine_check() {
+  local command docker_version busybox
+  for command in clusterctl curl docker git go helm jq kind kubectl losetup make python3 sed tar timeout zstd; do
+    require_command "${command}"
+  done
+  [[ "$(uname -s)" == Linux ]] || fail "this entrypoint runs on a Linux host with KVM"
+  case "$(uname -m)" in
+    x86_64) HOST_ARCH=amd64 ;;
+    aarch64) HOST_ARCH=arm64 ;;
+    *) fail "unsupported architecture $(uname -m)" ;;
+  esac
+  for command in ${SCENARIOS}; do
+    [[ " 1 2 3 8 10 " == *" ${command} "* ]] || fail "PODVM_E2E_SCENARIOS names ${command}: this script has scenarios 1, 2, 3, 8 and 10"
+  done
+  wants 1 || fail "PODVM_E2E_SCENARIOS has no scenario 1, which makes the cluster of each other scenario"
+  docker info >/dev/null 2>&1 || fail "cannot reach the Docker daemon"
+  [[ "$(id -u)" -eq 0 ]] || sudo -n true 2>/dev/null ||
+    fail "sudo with no password is required: up.sh calls modprobe, sysctl and losetup"
+  if kind get clusters 2>/dev/null | grep -Fxq "${KIND_CLUSTER_NAME}"; then
+    fail "kind cluster ${KIND_CLUSTER_NAME} already exists; delete it, or run $0 teardown with the directories of the run that made it"
+  fi
+
+  log "machine: $(nproc) CPUs, $(free -g | awk 'NR == 2 {print $2}') Gi of memory, $(df -BG --output=avail "${WORK_DIR}" | tail -n 1 | tr -d ' ') of disk free in ${WORK_DIR}"
+  # The check of the page: the device, a Docker of 28 or newer with buildx, and
+  # a container that reaches the internet.
+  [[ -c /dev/kvm ]] || fail "no /dev/kvm: Kata needs KVM, and in a virtual machine nested virtualization"
+  docker_version="$(docker version --format '{{.Server.Version}}')"
+  [[ "${docker_version%%.*}" -ge 28 ]] || fail "Docker ${docker_version} is older than 28, which docker save --platform needs"
+  docker buildx version >/dev/null 2>&1 || fail "docker buildx is required to build the images"
+  busybox="$(dockerhub_image busybox:1.36)"
+  docker image inspect "${busybox}" >/dev/null 2>&1 || pull_with_retry "${busybox}" >/dev/null ||
+    fail "cannot pull ${busybox}"
+  limited docker run --rm "${busybox}" wget -q -O /dev/null https://github.com 2>/dev/null ||
+    fail "a container does not reach the internet: README.md, Known obstacles, names two causes"
+  # Not on the page. Kata runs in the kind nodes, which are privileged
+  # containers of the Docker daemon, and up.sh looks for the device on this
+  # host only. Where the daemon is not on this host, the two can differ.
+  limited docker run --rm --privileged "${busybox}" test -c /dev/kvm ||
+    fail "a privileged container of the Docker daemon has no /dev/kvm, so Kata cannot start a guest in a kind node"
+  detach_stale_loop_devices
+}
+
+# git_clone ARGUMENTS...: a clone that tries three times.
+git_clone() {
+  local attempt target="${*: -1}"
+  for attempt in 1 2 3; do
+    limited git -c advice.detachedHead=false clone --quiet "$@" && return 0
+    rm -rf "${target}"
+    ((attempt < 3)) || fail "git clone into ${target} failed three times"
+    log "git clone attempt ${attempt} failed, retrying"
+    sleep $((attempt * 10))
+  done
+}
+
+guest_files_given() {
+  [[ -n "${PODVM_E2E_KATA_GUEST_DIR:-}" ]] || return 1
+  [[ -s "${KATA_GUEST_DIR}/vmlinux" && -s "${KATA_GUEST_DIR}/kata-containers.img" ]] ||
+    fail "PODVM_E2E_KATA_GUEST_DIR is ${KATA_GUEST_DIR}, which has no vmlinux or no kata-containers.img"
+  log "the guest kernel and the guest image are those of ${KATA_GUEST_DIR}; no build"
+}
+
+# The kernel build of Kata calls the yq of github.com/mikefarah/yq. The package
+# yq of Ubuntu is another program. Kata installs its own into GOPATH/bin.
+ensure_yq() {
+  if yq --version 2>/dev/null | grep -q mikefarah; then
+    return 0
+  fi
+  log "installing the yq of the Kata tree into ${WORK_DIR}/gopath/bin"
+  run_logged guest-kernel-build.log env GOPATH="${WORK_DIR}/gopath" INSTALL_IN_GOPATH=true \
+    "${WORK_DIR}/kata-kernel/kata-containers/ci/install_yq.sh"
+  export PATH="${WORK_DIR}/gopath/bin:${PATH}"
+}
+
+# The node image README, "The guest kernel", and README.md, section 1.
+step_guest_kernel() {
+  local dir="${WORK_DIR}/kata-kernel" share version="${KATA_KERNEL_VERSION#v}" phase
+  local -a kernels build
+  guest_files_given && return 0
+  rm -rf "${dir}"
+  mkdir -p "${dir}" "${KATA_GUEST_DIR}"
+  git_clone --depth 1 --branch "${KATA_VERSION}" "${KATA_REPO}" "${dir}/kata-containers"
+  ensure_yq
+  cp "${WORKSPACE_ROOT}"/cluster-api-provider-podvm/node-image/kernel/*.conf \
+    "${dir}/kata-containers/tools/packaging/kernel/configs/fragments/common/"
+  build=(kata-containers/tools/packaging/kernel/build-kernel.sh -a "$(uname -m)" -v "${KATA_KERNEL_VERSION}" -f
+    -u "${KATA_KERNEL_URL}" -x -m)
+  for phase in setup build; do
+    (cd "${dir}" && run_logged guest-kernel-build.log "${build[@]}" "${phase}")
+  done
+  (cd "${dir}" && run_logged guest-kernel-build.log env DESTDIR="${dir}/out" PREFIX=/opt/kata "${build[@]}" install)
+  share="${dir}/out/opt/kata/share/kata-containers"
+  kernels=("${share}/vmlinux-${version}"-*)
+  [[ ${#kernels[@]} -eq 1 && -s "${kernels[0]}" ]] || fail "the kernel build left no single ${share}/vmlinux-${version}-*"
+  cp "${kernels[0]}" "${KATA_GUEST_DIR}/vmlinux"
+  # The two option files were in the tree at the setup phase.
+  [[ "$(grep -c -E '^CONFIG_(OPENVSWITCH|INET_DIAG_DESTROY)=y' "${share}/config-${kernels[0]##*/vmlinux-}")" == 2 ]] ||
+    fail "the guest kernel has no CONFIG_OPENVSWITCH or no CONFIG_INET_DIAG_DESTROY"
+  log "guest kernel: ${kernels[0]##*/}"
+}
+
+# The Kata tree with the agent changes, at the commit of kata-guest-source.sh.
+clone_kata_agent_tree() {
+  [[ -d "${KATA_SRC}/.git" ]] && return 0
+  git_clone --single-branch --branch "${KATA_AGENT_BRANCH}" "${KATA_AGENT_REPO}" "${KATA_SRC}"
+  if [[ "$(git -C "${KATA_SRC}" rev-parse HEAD)" != "${KATA_AGENT_COMMIT}" ]]; then
+    log "the branch ${KATA_AGENT_BRANCH} has moved past ${KATA_AGENT_COMMIT}; taking that commit"
+    git -C "${KATA_SRC}" checkout --quiet --detach "${KATA_AGENT_COMMIT}" ||
+      fail "the commit ${KATA_AGENT_COMMIT} is not on the branch ${KATA_AGENT_BRANCH} of ${KATA_AGENT_REPO}"
+  fi
+}
+
+# README.md, section 1.
+step_guest_image() {
+  local out="${WORK_DIR}/kata-out"
+  guest_files_given && return 0
+  clone_kata_agent_tree
+  mkdir -p "${out}" "${KATA_GUEST_DIR}"
+  run_logged guest-image-build.log env USE_CACHE=no make -C "${KATA_SRC}/tools/packaging/kata-deploy/local-build" rootfs-image-tarball
+  tar --zstd -xf "${KATA_SRC}/tools/packaging/kata-deploy/local-build/build/kata-static-rootfs-image.tar.zst" -C "${out}"
+  cp -L "${out}/opt/kata/share/kata-containers/kata-containers.img" "${KATA_GUEST_DIR}/kata-containers.img"
+  [[ -s "${KATA_GUEST_DIR}/kata-containers.img" ]] || fail "the guest image build left no kata-containers.img"
+  log "guest image: $(du -h "${KATA_GUEST_DIR}/kata-containers.img" | cut -f1)"
+}
+
+# README.md, section 1, the one more build of arm64.
+step_kata_deploy_image() {
+  clone_kata_agent_tree
+  run_logged kata-deploy-image.log env KATA_SRC="${KATA_SRC}" "${PODVM_KIND_DIR}/kata-deploy-image.sh"
+  [[ "$(docker image inspect "podvm-kata-deploy:${KATA_VERSION}" --format '{{.Architecture}}')" == arm64 ]] ||
+    fail "podvm-kata-deploy:${KATA_VERSION} is not an image for arm64"
+}
+
+# The node image README, "The base image".
+step_base_image() {
+  local bundles="${WORK_DIR}/podvm-bundles" version
+  (cd "${CONTROLLER_ROOT}" && run_logged base-image-build.log env CNI_PLUGIN=ovn-kubernetes BUNDLE_ARCH="${HOST_ARCH}" \
+    bash hack/ci/prepare-capd-bundles.sh "${bundles}")
+  (cd "${CONTROLLER_ROOT}" && run_logged base-image-build.log env \
+    CAPD_SPIRE_ATTESTATION_METHOD=joinToken \
+    CAPD_NODE_AGENT_LOCAL_BUILD=true \
+    SPIRE_AGENT_BUNDLE_PATH="${bundles}/spire-agent.tgz" \
+    CAPD_CNI_CHARTS_DEB_PATH="${bundles}/nvke-cni-ovn-charts-2.4.2_2.4.2_${HOST_ARCH}.deb" \
+    CAPD_CNI_IMAGES_DEB_PATH="${bundles}/nvke-cni-ovn-images-2.4.2_2.4.2_${HOST_ARCH}.deb" \
+    CAPD_HELM_DEB_PATH="${bundles}/nke-e2e-helm.deb" \
+    CAPD_KINDEST_NODE_IMAGE="${BASE_NODE_IMAGE}" \
+    bash hack/capd-kindest-node/build-image.sh)
+  version="$(limited docker run --rm --entrypoint /usr/local/bin/nvke-agent "${BASE_NODE_IMAGE}" --version 2>&1 | tail -n 1)"
+  printf '%s\n' "${version}" >"${STATE_DIR}/agent-version.txt"
+  log "node agent of the base image: ${version}"
+  # A clone with no version tag gives a bare commit ID. The scenarios of this
+  # script pass with it, and the change that turns etcd encryption on does not.
+  [[ "${version}" == *v[0-9]* ]] || log "WARNING: the node agent version is not a release version: the clone has no version tag"
+}
+
+# README.md, section 2. The page builds the controller image and the provider
+# image with make targets. This script calls docker build as ci/nico-vms-e2e.sh
+# does, for two reasons. The targets take no build argument, so the bases
+# cannot come through the Docker Hub mirror. And controller/Makefile reads
+# GIT_VERSION from CI_COMMIT_SHA when CI is set, which GitHub Actions sets with
+# no such variable, so docker-build-local asks for a tag with no name there.
+step_images() {
+  local git_sha build_version
+  local -a controller_args provider_args profiles_args
+  git_sha="$(git -C "${WORKSPACE_ROOT}" rev-parse HEAD)"
+  build_version="$(git -C "${WORKSPACE_ROOT}" describe --tags --always --dirty --match 'v*' 2>/dev/null || echo v0.0.0)"
+  run_logged node-image-build.log env BASE_IMAGE="${BASE_NODE_IMAGE}" IMAGE="${NODE_IMAGE}" \
+    cluster-api-provider-podvm/node-image/build-image.sh
+
+  mapfile -t controller_args < <(dockerhub_build_args "${CONTROLLER_ROOT}/Dockerfile")
+  run_logged controller-image-build.log env DOCKER_BUILDKIT=1 docker build --platform "linux/${HOST_ARCH}" \
+    "${controller_args[@]}" --file "${CONTROLLER_ROOT}/Dockerfile" \
+    --build-arg "BUILD_VERSION=${build_version}" --build-arg "GIT_VERSION=${git_sha}" \
+    --tag "${CONTROLLER_IMAGE}" "${WORKSPACE_ROOT}"
+
+  mapfile -t provider_args < <(dockerhub_build_args "${WORKSPACE_ROOT}/cluster-api-provider-podvm/Dockerfile")
+  run_logged provider-image-build.log docker buildx build --platform "linux/${HOST_ARCH}" \
+    "${provider_args[@]}" --file "${WORKSPACE_ROOT}/cluster-api-provider-podvm/Dockerfile" \
+    --build-arg "BUILD_VERSION=${build_version}" --output type=docker --progress plain \
+    --tag "docker.io/library/${PROVIDER_IMAGE}" "${WORKSPACE_ROOT}"
+
+  mapfile -t profiles_args < <(dockerhub_build_args "${CONTROLLER_ROOT}/test/fixtures/Dockerfile")
+  run_logged profiles-image-build.log docker build --platform "linux/${HOST_ARCH}" "${profiles_args[@]}" \
+    --file "${CONTROLLER_ROOT}/test/fixtures/Dockerfile" --tag "${PROFILES_IMAGE}" "${CONTROLLER_ROOT}/test/fixtures"
+
+  run_logged nvkectl-build.log make -C cli build
+  docker image inspect "${NODE_IMAGE}" "${CONTROLLER_IMAGE}" "${PROVIDER_IMAGE}" "${PROFILES_IMAGE}" >/dev/null ||
+    fail "one of the four images is not in the image store"
+  log "nvkectl: $(nv version 2>&1 | head -n 1)"
+}
+
+host_nodes_ready() {
+  local list ready
+  list="$(kh get nodes --no-headers 2>/dev/null)" || return 1
+  ready="$(awk '$2 == "Ready"' <<<"${list}" | wc -l)"
+  WAIT_STATE="${ready} of 4 nodes Ready"
+  [[ "${ready}" -eq 4 ]]
+}
+
+pods_run() {
+  local namespace="$1" list bad
+  list="$(kh -n "${namespace}" get pods --no-headers 2>/dev/null)" || return 1
+  bad="$(awk '$3 != "Running" && $3 != "Completed"' <<<"${list}" | wc -l)"
+  WAIT_STATE="$(grep -c . <<<"${list}") pod(s) in ${namespace}, ${bad} not Running"
+  [[ -n "${list}" && "${bad}" -eq 0 ]]
+}
+
+block_volumes_available() {
+  local want="$1" list available
+  list="$(kh get pv --no-headers -o custom-columns='CLASS:.spec.storageClassName,PHASE:.status.phase' 2>/dev/null)" || return 1
+  available="$(awk '$1 == "podvm-block" && $2 == "Available"' <<<"${list}" | wc -l)"
+  WAIT_STATE="${available} of ${want} volumes of the class podvm-block are Available"
+  [[ "${available}" -eq "${want}" ]]
+}
+
+# README.md, section 3.
+step_host_cluster() {
+  local address code
+  HOST_CLUSTER_OWNED=true
+  run_logged up.log "${UP}"
+  wait_for "four nodes of the host cluster are Ready" 5 host_nodes_ready
+  kh get runtimeclass kata-podvm >/dev/null || fail "the host cluster has no runtime class kata-podvm"
+  kh -n "${POD_NAMESPACE}" get network-attachment-definitions nodenet >/dev/null ||
+    fail "the namespace ${POD_NAMESPACE} has no network attachment nodenet"
+  wait_for "the pods of MetalLB run" 5 pods_run metallb-system
+  wait_for "twelve volumes of the class podvm-block are Available" 5 block_volumes_available 12
+  # Not on the page. A node network that passes no frame between two kind
+  # nodes shows late, as a node that does not join. The kubelet of the second
+  # worker answers on its address of the node network, with any status.
+  address="$(docker exec "${KIND_CLUSTER_NAME}-worker2" ip -o -4 addr show dev br-nodenet | awk '{print $4}' | cut -d/ -f1 | head -n 1)"
+  [[ -n "${address}" ]] || fail "${KIND_CLUSTER_NAME}-worker2 has no address on br-nodenet"
+  code="$(docker exec "${KIND_CLUSTER_NAME}-worker" curl -sk -o /dev/null -w '%{http_code}' --max-time 10 "https://${address}:10250/healthz" || true)"
+  [[ "${code}" =~ ^[1-5][0-9][0-9]$ ]] ||
+    fail "${KIND_CLUSTER_NAME}-worker does not reach ${KIND_CLUSTER_NAME}-worker2 at ${address} on the node network ${NODE_NETWORK}"
+}
+
+# README.md, section 3: Kata with a plain pod, before any other step uses it.
+step_kata_check() {
+  local kernel
+  kh delete pod kata-check --ignore-not-found >/dev/null
+  kh run kata-check --image=busybox:1.36 --restart=Never --overrides='{"spec":{"runtimeClassName":"kata-podvm"}}' -- sleep 3600 >/dev/null
+  if ! CALL_LIMIT=150 kh wait --for=condition=Ready pod/kata-check --timeout=120s >/dev/null; then
+    kh describe pod kata-check | tail -n 30 >&2 || true
+    fail "the pod kata-check on the runtime class kata-podvm is not Ready after 120 s"
+  fi
+  kernel="$(kh exec kata-check -- uname -r)"
+  [[ "${kernel}" == "${KATA_KERNEL_VERSION#v}" ]] ||
+    fail "the guest of kata-check runs the kernel ${kernel} and not ${KATA_KERNEL_VERSION#v}: up.sh kata did not copy the guest kernel of section 1"
+  CALL_LIMIT=120 kh delete pod kata-check --timeout=100s >/dev/null
+  log "Kata: a pod on the runtime class kata-podvm runs the guest kernel ${kernel}"
+}
+
+# README.md, section 3: the loop that works with both image stores of Docker.
+step_image_load() {
+  local image node count
+  for image in "${NODE_IMAGE}" "${CONTROLLER_IMAGE}" "${PROVIDER_IMAGE}" "${PROFILES_IMAGE}"; do
+    for node in $(kind get nodes --name "${KIND_CLUSTER_NAME}"); do
+      # shellcheck disable=SC2016  # the inner shell expands its own arguments
+      limited bash -c 'set -o pipefail; docker save --platform "$1" "$2" | docker exec -i "$3" ctr -n k8s.io images import --digests - >/dev/null' \
+        _ "linux/${HOST_ARCH}" "${image}" "${node}" || fail "loading ${image} into ${node} failed"
+    done
+    log "loaded ${image}"
+  done
+  count="$(docker exec "${KIND_CLUSTER_NAME}-worker" crictl images | grep -c -E 'podvm-node|nvke-controller|cluster-api-provider-podvm|cwe-profiles' || true)"
+  [[ "${count}" -eq 4 ]] || fail "${KIND_CLUSTER_NAME}-worker has ${count} of the four images"
+}
+
+# README.md, section 4.
+step_cluster_api() {
+  local capi_version
+  capi_version="$(make --no-print-directory print-CAPI_VERSION)"
+  (
+    [[ -z "${CLUSTERCTL_GITHUB_TOKEN}" ]] || export GITHUB_TOKEN="${CLUSTERCTL_GITHUB_TOKEN}"
+    run_logged clusterctl-init.log clusterctl init --kubeconfig-context "kind-${KIND_CLUSTER_NAME}" \
+      --core "cluster-api:${capi_version}" --bootstrap "kubeadm:${capi_version}" \
+      --control-plane "kubeadm:${capi_version}" --wait-providers
+  )
+  kh apply -k cluster-api-provider-podvm/config/default >/dev/null
+  CALL_LIMIT=200 kh -n podvm-system rollout status deployment/podvm-controller-manager --timeout=180s >/dev/null ||
+    fail "the provider podvm-controller-manager did not roll out in 180 s"
+}
+
+# README.md, section 5.
+step_capnico_sim() {
+  local module_dir
+  kubectl config use-context "kind-${KIND_CLUSTER_NAME}" >/dev/null
+  if [[ -z "${CAPNICO_SOURCE_DIR:-}" ]]; then
+    module_dir="$(go mod download -json github.com/dsx-ai-factory/cluster-api-provider-nico | jq -er '.Dir')" ||
+      fail "cannot read the directory of the CAPNICo module"
+    CAPNICO_SOURCE_DIR="${WORK_DIR}/capnico-source"
+    mkdir -p "${CAPNICO_SOURCE_DIR}"
+    cp -R "${module_dir}/." "${CAPNICO_SOURCE_DIR}/"
+    chmod -R u+w "${CAPNICO_SOURCE_DIR}"
+  fi
+  [[ -f "${CAPNICO_SOURCE_DIR}/chart/Chart.yaml" ]] ||
+    fail "CAPNICO_SOURCE_DIR is ${CAPNICO_SOURCE_DIR}, which is not a copy of the CAPNICo module"
+  run_logged capnico-install.log env CAPNICO_SOURCE_DIR="${CAPNICO_SOURCE_DIR}" \
+    CAPNICO_STAGED_CHART_DIR="${WORK_DIR}/capnico-chart" KIND_CLUSTER_NAME="${KIND_CLUSTER_NAME}" \
+    bash controller/hack/nico-provider/install-capnico.sh
+  wait_for "the manager of CAPNICo runs" 5 pods_run capnico-system
+  SIM_OWNED=true
+  run_logged nico-sim-start.log "${UP}" sim
+  # CAPNICo asks the simulator from a pod, and up.sh sim from this host.
+  run_logged nico-sim-start.log "${UP}" sim-probe
+}
+
+releases_deployed() {
+  local list missing="" release
+  list="$(helm --kube-context "kind-${KIND_CLUSTER_NAME}" list --all-namespaces --output json 2>/dev/null)" || return 1
+  for release in postgresql spire-crds temporal spire nvke-controller; do
+    jq -e --arg name "${release}" 'any(.[]; .name == $name and .status == "deployed")' <<<"${list}" >/dev/null ||
+      missing+=" ${release}"
+  done
+  WAIT_STATE="releases that are not deployed:${missing:- none}"
+  [[ -z "${missing}" ]]
+}
+
+# README.md, section 6.
+step_management_plane() {
+  local settings
+  settings="$("${UP}" env)" || fail "up.sh env gave no settings"
+  eval "${settings}"
+  run_logged deploy-stack.log controller/hack/ci/deploy-stack.sh "${CONTROLLER_IMAGE}"
+  wait_for "the five releases of the management plane are deployed" 5 releases_deployed
+  CALL_LIMIT=200 kh -n nvke-controller rollout status deployment/nvke-controller --timeout=180s >/dev/null ||
+    fail "the NVKE controller did not roll out in 180 s"
+  kh get clusterrole nvke-controller-podvm >/dev/null || fail "the ClusterRole nvke-controller-podvm is not there"
+}
+
+# kubectl takes a free local port and says which. A later start, after the
+# port forward ended, takes the same port, because the site of nvkectl has it.
+start_port_forward() {
+  local out="${STATE_DIR}/port-forward.log" local_port="${API_PORT}" _
+  : >"${out}"
+  kubectl --context "kind-${KIND_CLUSTER_NAME}" -n nvke-controller port-forward --address 127.0.0.1 \
+    service/nvke-controller "${local_port}:8080" >>"${out}" 2>&1 &
+  PORT_FORWARD_PID=$!
+  echo "${PORT_FORWARD_PID}" >"${PORT_FORWARD_PID_FILE}"
+  for _ in $(seq 1 30); do
+    API_PORT="$(sed -n 's/^Forwarding from 127\.0\.0\.1:\([0-9]*\) -> 8080$/\1/p' "${out}" | head -n 1)"
+    [[ -n "${API_PORT}" ]] && break
+    kill -0 "${PORT_FORWARD_PID}" 2>/dev/null || break
+    sleep 1
+  done
+  [[ -n "${API_PORT}" ]] || { tail -n 5 "${out}" >&2; fail "the port forward to service/nvke-controller did not start"; }
+  API="http://localhost:${API_PORT}"
+}
+
+api_answers() {
+  local code
+  new_token || { WAIT_STATE="the host cluster gives no token yet"; return 1; }
+  code="$(api -o /dev/null -w '%{http_code}' "${API}/api/clusters" 2>/dev/null)" || true
+  WAIT_STATE="the API answers ${code:-nothing}"
+  [[ "${code}" == 200 ]] && nv get clusters >/dev/null 2>&1
+}
+
+# README.md, section 7, up to nvkectl config set-site, and SCENARIOS.md, "Before
+# the first scenario".
+step_api_access() {
+  start_port_forward
+  kubectl config view --raw --minify --context "kind-${KIND_CLUSTER_NAME}" >"${PRIVATE_DIR}/podvm.kubeconfig"
+  nv config set-site --name podvm --url "${API}" --kubeconfig "${PRIVATE_DIR}/podvm.kubeconfig" >/dev/null
+  wait_for "the API answers 200 with a token, and nvkectl lists the clusters" 2 api_answers
+  log "the API of NVKE is on ${API}"
+}
+
+cluster_has_status() {
+  local out
+  out="$(nv get clusters "${CLUSTER}" 2>&1)" || true
+  WAIT_STATE="$(tail -n 1 <<<"${out}" | tr -s ' ')"
+  grep -q "$1" <<<"${out}"
+}
+
+# cluster_nodes_ready CONTROL_PLANE WORKERS: that many nodes, each Ready, and no other node.
+cluster_nodes_ready() {
+  local list control_plane workers total
+  list="$(kc get nodes --no-headers 2>/dev/null)" || { WAIT_STATE="the API of the cluster gives no node list"; return 1; }
+  total="$(grep -c . <<<"${list}" || true)"
+  control_plane="$(awk '$2 == "Ready" && $3 ~ /control-plane/' <<<"${list}" | wc -l)"
+  workers="$(awk '$2 == "Ready" && $3 !~ /control-plane/' <<<"${list}" | wc -l)"
+  WAIT_STATE="${total} nodes, Ready: ${control_plane} control plane and ${workers} worker"
+  [[ "${control_plane}" -eq "$1" && "${workers}" -eq "$2" && "${total}" -eq $(($1 + $2)) ]]
+}
+
+# SCENARIOS.md, scenario 1: one request makes the cluster.
+step_scenario_1() {
+  local address kind_workers
+  fresh_token
+  nv create cluster -f cli/examples/podvm-cluster.yaml
+  wait_for "the cluster has the status Provisioned" 10 cluster_has_status Provisioned
+  nv get kubeconfig "${CLUSTER}" --output-file "${CLUSTER_KUBECONFIG}" >/dev/null
+  wait_for "three control plane nodes and one worker are Ready" 10 cluster_nodes_ready 3 1
+  address="$(kh -n "${POD_NAMESPACE}" get service "${CLUSTER}-control-plane" -o jsonpath='{.status.loadBalancer.ingress[0].ip}')"
+  [[ "${address}" == "${CLUSTER_ENDPOINT}" ]] ||
+    fail "the Service ${CLUSTER}-control-plane has the external address ${address:-none} and not ${CLUSTER_ENDPOINT}"
+  kind_workers="$(kh -n "${POD_NAMESPACE}" get pods -o jsonpath='{range .items[*]}{.spec.nodeName}{"\n"}{end}' | sort -u | grep -c .)"
+  [[ "${kind_workers}" -eq 3 ]] || fail "the three control plane pods run on ${kind_workers} kind workers and not on three"
+  kc get nodes -o wide
+}
+
+# SCENARIOS.md, scenario 2: pod traffic between the nodes.
+step_scenario_2() {
+  local pod ip ips ok=0 bad=0 count
+  local -a pods
+  kc apply -f - >/dev/null <<'EOF'
+apiVersion: apps/v1
+kind: DaemonSet
+metadata: {name: web}
+spec:
+  selector: {matchLabels: {app: web}}
+  template:
+    metadata: {labels: {app: web}}
+    spec:
+      tolerations: [{operator: Exists}]
+      containers:
+        - name: web
+          image: registry.k8s.io/e2e-test-images/agnhost:2.47
+          args: [netexec, --http-port=8080]
+---
+apiVersion: v1
+kind: Service
+metadata: {name: web}
+spec: {selector: {app: web}, ports: [{port: 8080}]}
+EOF
+  CALL_LIMIT=170 kc rollout status daemonset/web --timeout=150s >/dev/null ||
+    fail "the DaemonSet web did not roll out in 150 s"
+  mapfile -t pods < <(kc get pods -l app=web -o name)
+  ips="$(kc get pods -l app=web -o jsonpath='{.items[*].status.podIP}')"
+  count="${#pods[@]}"
+  [[ "${count}" -eq 4 ]] || fail "the DaemonSet web has ${count} pods and not one on each of four nodes"
+  for pod in "${pods[@]}"; do
+    for ip in ${ips}; do
+      if kc exec "${pod}" -- /agnhost connect "${ip}:8080" --timeout=3s; then ok=$((ok + 1)); else
+        bad=$((bad + 1))
+        log "${pod} to ${ip} FAILED"
+      fi
+    done
+    if kc exec "${pod}" -- /agnhost connect web:8080 --timeout=3s; then ok=$((ok + 1)); else
+      bad=$((bad + 1))
+      log "${pod} to the Service FAILED"
+    fi
+  done
+  [[ "${bad}" -eq 0 && "${ok}" -eq $((count * count + count)) ]] ||
+    fail "pod traffic: ${ok} of $((count * count + count)) connections passed"
+  log "pod traffic: ${ok} of ${ok} connections passed, $((count * count)) between pods and ${count} to the Service"
+}
+
+LOST_POD="" LOST_POD_UID="" LOST_POD_BOOT_ID=""
+lost_pod_is_back() {
+  local uid ready boot
+  uid="$(kh -n "${POD_NAMESPACE}" get pod "${LOST_POD}" -o jsonpath='{.metadata.uid}' 2>/dev/null)" || true
+  ready="$(kc get node "${LOST_POD}" -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}' 2>/dev/null)" || true
+  boot="$(kc get node "${LOST_POD}" -o jsonpath='{.status.nodeInfo.bootID}' 2>/dev/null)" || true
+  WAIT_STATE="new pod: $([[ -n "${uid}" && "${uid}" != "${LOST_POD_UID}" ]] && echo yes || echo no), node Ready: ${ready:-unknown}, new boot ID: $([[ -n "${boot}" && "${boot}" != "${LOST_POD_BOOT_ID}" ]] && echo yes || echo no)"
+  [[ -n "${uid}" && "${uid}" != "${LOST_POD_UID}" && "${ready}" == True && -n "${boot}" && "${boot}" != "${LOST_POD_BOOT_ID}" ]]
+}
+
+node_address() { kc get node "$1" -o jsonpath='{.status.addresses[?(@.type=="InternalIP")].address}'; }
+
+# SCENARIOS.md, scenario 3: a lost pod comes back. The watch of the page does
+# not end, so a wait stands for it.
+step_scenario_3() {
+  local kind_worker address now
+  local -a pods
+  fresh_token
+  mapfile -t pods < <(kh -n "${POD_NAMESPACE}" get pods -o name)
+  [[ ${#pods[@]} -eq 3 ]] || fail "the namespace ${POD_NAMESPACE} has ${#pods[@]} pods and not three"
+  LOST_POD="${pods[0]#pod/}"
+  LOST_POD_UID="$(kh -n "${POD_NAMESPACE}" get pod "${LOST_POD}" -o jsonpath='{.metadata.uid}')"
+  kind_worker="$(kh -n "${POD_NAMESPACE}" get pod "${LOST_POD}" -o jsonpath='{.spec.nodeName}')"
+  LOST_POD_BOOT_ID="$(kc get node "${LOST_POD}" -o jsonpath='{.status.nodeInfo.bootID}')"
+  address="$(node_address "${LOST_POD}")"
+  log "deleting the pod ${LOST_POD} on ${kind_worker}, node address ${address}"
+  CALL_LIMIT=150 kh -n "${POD_NAMESPACE}" delete pod "${LOST_POD}" --timeout=120s >/dev/null
+  wait_for "a new pod ${LOST_POD} is there, and its node is Ready with another boot ID" 3 lost_pod_is_back
+  now="$(kh -n "${POD_NAMESPACE}" get pod "${LOST_POD}" -o jsonpath='{.spec.nodeName}')"
+  [[ "${now}" == "${kind_worker}" ]] || fail "the new pod ${LOST_POD} runs on ${now} and not on ${kind_worker}"
+  now="$(node_address "${LOST_POD}")"
+  [[ "${now}" == "${address}" ]] || fail "the node ${LOST_POD} has the address ${now} and not ${address}"
+  wait_for "three control plane nodes and one worker are Ready" 5 cluster_nodes_ready 3 1
+}
+
+# workers_ready COUNT: the API of NVKE and the cluster both have that many
+# workers, each ready.
+workers_ready() {
+  local list total ready
+  list="$(nodes 2>/dev/null)" || { WAIT_STATE="the API of NVKE gives no node list"; return 1; }
+  total="$(awk -F'\t' '$4 == "false"' <<<"${list}" | wc -l)"
+  ready="$(awk -F'\t' '$4 == "false" && $5 == "True"' <<<"${list}" | wc -l)"
+  WAIT_STATE="NVKE has ${total} workers, ${ready} with True"
+  [[ "${total}" -eq "$1" && "${ready}" -eq "$1" ]] || return 1
+  cluster_nodes_ready 3 "$1"
+}
+
+worker_containers() {
+  docker ps --quiet --filter "label=${WORKER_LABEL}" --filter "network=${NODE_NETWORK}" | wc -l
+}
+
+# SCENARIOS.md, scenario 8: workers from the simulator. Three steps, so that the
+# exit code says which of the three failed.
+step_scenario_8_add() {
+  local id containers
+  fresh_token
+  id="$(nv get clusters "${CLUSTER}" -o json | jq -er '.[0].id')" || fail "nvkectl gave no ID for ${CLUSTER}"
+  sed "s/^clusterID: .*/clusterID: ${id}/" cli/examples/podvm-nico-mock-nodepool.yaml | nv create nodepool -f -
+  nv patch nodepool extra-workers --cluster "${CLUSTER}" --patch 'desiredNodeCount: 2'
+  wait_for "three workers are ready" 5 workers_ready 3
+  containers="$(worker_containers)"
+  [[ "${containers}" -eq 3 ]] || fail "docker ps shows ${containers} worker containers and not one for each of three workers"
+}
+
+GONE_WORKER="" WORKERS_BEFORE=""
+worker_is_replaced() {
+  local list new
+  list="$(nodes 2>/dev/null)" || { WAIT_STATE="the API of NVKE gives no node list"; return 1; }
+  if awk -F'\t' -v name="${GONE_WORKER}" '$2 == name {found = 1} END {exit !found}' <<<"${list}"; then
+    WAIT_STATE="NVKE still lists ${GONE_WORKER}"
+    return 1
+  fi
+  if [[ -n "$(kc get node "${GONE_WORKER}" -o name 2>/dev/null)" ]]; then
+    WAIT_STATE="the cluster still has the node ${GONE_WORKER}"
+    return 1
+  fi
+  if [[ -n "$(docker ps --all --quiet --filter "label=${WORKER_NAME_LABEL}=${GONE_WORKER}")" ]]; then
+    WAIT_STATE="the container of ${GONE_WORKER} is still there"
+    return 1
+  fi
+  new="$(awk -F'\t' '$4 == "false" && $5 == "True" {print $2}' <<<"${list}" | sort | comm -13 <(printf '%s\n' "${WORKERS_BEFORE}") - | wc -l)"
+  if [[ "${new}" -lt 1 ]]; then
+    WAIT_STATE="${GONE_WORKER} is gone, and no new worker has True yet"
+    return 1
+  fi
+  workers_ready 3
+}
+
+step_scenario_8_delete() {
+  local list id code containers
+  fresh_token
+  list="$(nodes)"
+  # The first worker of the list, as on the page.
+  id="$(awk -F'\t' '$4 == "false" && !n++ {print $1}' <<<"${list}")"
+  GONE_WORKER="$(awk -F'\t' '$4 == "false" && !n++ {print $2}' <<<"${list}")"
+  WORKERS_BEFORE="$(awk -F'\t' '$4 == "false" {print $2}' <<<"${list}" | sort)"
+  [[ -n "${id}" && -n "${GONE_WORKER}" ]] || fail "the node list of NVKE has no worker"
+  log "deleting the worker ${GONE_WORKER}"
+  code="$(api -o /dev/null -w '%{http_code}' -X DELETE "${API}/api/nodes/${id}")"
+  [[ "${code}" == 202 ]] || fail "the delete of the worker ${GONE_WORKER} answered ${code} and not 202"
+  wait_for "the worker ${GONE_WORKER} and its container are gone, and three workers are ready" 5 worker_is_replaced
+  containers="$(worker_containers)"
+  [[ "${containers}" -eq 3 ]] || fail "docker ps shows ${containers} worker containers and not one for each of three workers"
+}
+
+REBOOT_WORKER="" REBOOT_BOOT_ID="" REBOOT_SEEN_NOT_READY=no
+worker_is_rebooted() {
+  local ready boot
+  ready="$(kc get node "${REBOOT_WORKER}" -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}' 2>/dev/null)" || true
+  boot="$(kc get node "${REBOOT_WORKER}" -o jsonpath='{.status.nodeInfo.bootID}' 2>/dev/null)" || true
+  [[ "${ready}" == True ]] || REBOOT_SEEN_NOT_READY=yes
+  WAIT_STATE="node Ready: ${ready:-unknown}, new boot ID: $([[ -n "${boot}" && "${boot}" != "${REBOOT_BOOT_ID}" ]] && echo yes || echo no)"
+  [[ "${ready}" == True && -n "${boot}" && "${boot}" != "${REBOOT_BOOT_ID}" ]]
+}
+
+step_scenario_8_reboot() {
+  local list
+  fresh_token
+  list="$(nodes)"
+  # The first worker of the list that is ready, as on the page.
+  REBOOT_WORKER="$(awk -F'\t' '$4 == "false" && $5 == "True" && !n++ {print $2}' <<<"${list}")"
+  [[ -n "${REBOOT_WORKER}" ]] || fail "the node list of NVKE has no worker that is ready"
+  REBOOT_BOOT_ID="$(kc get node "${REBOOT_WORKER}" -o jsonpath='{.status.nodeInfo.bootID}')"
+  [[ -n "${REBOOT_BOOT_ID}" ]] || fail "the node ${REBOOT_WORKER} has no boot ID"
+  log "asking for a reboot of the worker ${REBOOT_WORKER}"
+  kc label node "${REBOOT_WORKER}" nvke.nvidia.com/reboot=try-1 >/dev/null
+  wait_for "the worker ${REBOOT_WORKER} is Ready with another boot ID" 2 worker_is_rebooted
+  log "the worker ${REBOOT_WORKER} was seen as not Ready on the way: ${REBOOT_SEEN_NOT_READY}"
+  wait_for "three workers are ready" 5 workers_ready 3
+}
+
+cluster_is_gone() {
+  local clusters objects provider
+  clusters="$(nv get clusters 2>/dev/null)" || { WAIT_STATE="nvkectl gives no cluster list"; return 1; }
+  objects="$(kh -n "${POD_NAMESPACE}" get pods,pvc,service --no-headers 2>/dev/null | grep -c . || true)"
+  provider="$(kh -n nvke-system get podvmclusters,podvmmachines --no-headers 2>/dev/null | grep -c . || true)"
+  WAIT_STATE="cluster listed: $(grep -q -w "${CLUSTER}" <<<"${clusters}" && echo yes || echo no), ${objects} pods, claims and Services, ${provider} provider objects"
+  ! grep -q -w "${CLUSTER}" <<<"${clusters}" && [[ "${objects}" -eq 0 && "${provider}" -eq 0 ]]
+}
+
+no_worker_container() {
+  local containers
+  containers="$(worker_containers)"
+  WAIT_STATE="${containers} worker containers"
+  [[ "${containers}" -eq 0 ]]
+}
+
+# SCENARIOS.md, scenario 10: delete the cluster, and nothing is left.
+step_scenario_10() {
+  fresh_token
+  nv delete cluster "${CLUSTER}"
+  wait_for "no cluster, no pod, no claim, no Service and no provider object is left" 5 cluster_is_gone
+  wait_for "twelve volumes of the class podvm-block are Available again" 5 block_volumes_available 12
+  wait_for "no worker container of the simulator is left" 5 no_worker_container
+}
+
+# ── The run ─────────────────────────────────────────────────────────────────
+
+mkdir -p "${STATE_DIR}" "${WORK_DIR}" "${PRIVATE_DIR}"
+chmod 700 "${PRIVATE_DIR}"
+rm -f "${DIAGNOSTICS_MARKER}" "${STATE_DIR}/step-times.tsv" "${STATE_DIR}/failure.txt"
+RUN_DEADLINE=$((SECONDS + RUN_LIMIT_MINUTES * 60))
+log "run ${RUN_ID}: scenarios ${SCENARIOS}, limit ${RUN_LIMIT_MINUTES} min, diagnostics in ${STATE_DIR}, work files in ${WORK_DIR}"
+start_state_monitor
+
+# The limits are those of the plan of the lane, section 3: about four times
+# the time that each step took on amd64. The two guest builds stand for the
+# guest files from an artifact there, and have limits of their own.
+run_step machine-check 5 step_machine_check
+run_step guest-kernel 15 step_guest_kernel
+run_step guest-image 15 step_guest_image
+if [[ "${HOST_ARCH}" == arm64 ]]; then
+  run_step kata-deploy-image 5 step_kata_deploy_image
+fi
+run_step base-image 10 step_base_image
+run_step images 8 step_images
+run_step host-cluster 12 step_host_cluster
+run_step kata-check 3 step_kata_check
+run_step image-load 10 step_image_load
+run_step cluster-api 5 step_cluster_api
+run_step capnico-sim 6 step_capnico_sim
+run_step management-plane 8 step_management_plane
+run_step api-access 1 step_api_access
+if wants 1; then run_step scenario-1 15 step_scenario_1; fi
+if wants 2; then run_step scenario-2 3 step_scenario_2; fi
+if wants 3; then run_step scenario-3 5 step_scenario_3; fi
+if wants 8; then
+  run_step scenario-8-add 5 step_scenario_8_add
+  run_step scenario-8-delete 5 step_scenario_8_delete
+  run_step scenario-8-reboot 5 step_scenario_8_reboot
+fi
+if wants 10; then run_step scenario-10 5 step_scenario_10; fi
+log "each step passed"
