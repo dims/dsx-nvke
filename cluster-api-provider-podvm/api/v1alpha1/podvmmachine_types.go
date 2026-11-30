@@ -8,6 +8,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/types"
 	clusterv1 "sigs.k8s.io/cluster-api/api/core/v1beta2"
 )
 
@@ -92,6 +93,17 @@ type PodVMMachineInitializationStatus struct {
 	Provisioned *bool `json:"provisioned,omitempty"`
 }
 
+// PodVMVolumeClaimsStatus is the record of the two volume claims that the
+// provider made for a machine. A later claim with the same name has another
+// UID, so the record tells the claims of the machine from each other claim.
+type PodVMVolumeClaimsStatus struct {
+	// VarUID is the UID of the volume claim of the /var volume.
+	VarUID types.UID `json:"varUID"`
+
+	// EtcdUID is the UID of the volume claim of the etcd volume.
+	EtcdUID types.UID `json:"etcdUID"`
+}
+
 // PodVMMachineStatus defines the observed state of PodVMMachine.
 //
 // It has no field instanceID and no field machineID, and PodVMMachineSpec has
@@ -160,6 +172,18 @@ type PodVMMachineStatus struct {
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=256
 	FailureDomain string `json:"failureDomain,omitempty"`
+
+	// VolumeClaims is the record of the two volume claims of the machine.
+	// The provider writes it one time: after both claims exist, and before it
+	// makes the first pod of the machine. A guest can write to a claim only
+	// from the start of a pod that mounts it. So the claims of a machine with
+	// no record, and with no provisioned flag, hold no state of a node.
+	//
+	// A machine that has a pod and no record gets the record when both of its
+	// claims exist. Such a machine was made before the provider kept the
+	// record.
+	// +optional
+	VolumeClaims *PodVMVolumeClaimsStatus `json:"volumeClaims,omitempty"`
 }
 
 // +kubebuilder:metadata:labels=cluster.x-k8s.io/provider=infrastructure-podvm

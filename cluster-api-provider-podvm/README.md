@@ -189,7 +189,8 @@ the same three labels in its selector.
 3. Write status.address, status.hardwareAddress, status.podNamespace and
    status.podName. This happens before any object exists.
 4. Copy the bootstrap Secret into the pod namespace, one time.
-5. Make the two volume claims and the pod.
+5. Make the two volume claims. Write their UIDs to status.volumeClaims, one
+   time. Then make the pod.
 6. When the pod has a node, write status.failureDomain, one time.
 7. When the node agent in the pod answers, write status.addresses, then
    spec.providerID, then status.initialization.provisioned.

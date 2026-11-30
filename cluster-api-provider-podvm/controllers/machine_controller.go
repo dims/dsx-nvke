@@ -400,6 +400,10 @@ func (r *MachineReconciler) allocateAddress(
 // A machine that has a place keeps it. The provider records the failure
 // domain when the pod first has a node, and each later pod gets the node rule
 // of that record. See recordFailureDomain.
+//
+// The provider records the two volume claims of a machine before it makes
+// the first pod, see createPodResources. A machine that has a pod and no
+// record gets the record here, see recordClaimsOfPod.
 func (r *MachineReconciler) reconcilePod(
 	ctx context.Context,
 	machine *infrav1.PodVMMachine,
@@ -412,6 +416,9 @@ func (r *MachineReconciler) reconcilePod(
 		return r.reportProblem(ctx, machine, err, logger)
 	}
 	if err := r.recordFailureDomain(ctx, machine, pod, logger); err != nil {
+		return nil, ctrl.Result{}, err
+	}
+	if err := r.recordClaimsOfPod(ctx, machine, pod, logger); err != nil {
 		return nil, ctrl.Result{}, err
 	}
 
