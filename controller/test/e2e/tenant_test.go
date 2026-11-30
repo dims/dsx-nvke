@@ -598,7 +598,7 @@ var _ = DescribeTableSubtree("NVKE with backend", withNicoVMSReleaseEntries(
 		validate: validations{
 			etcdEncryption: true,
 			// What no other entry checks, and what only this backend has.
-			podTrafficAfterCreate: true, podvmPlacement: true,
+			podTrafficAfterCreate: true, podvmPlacement: true, podvmCleanup: true,
 			podvmLostPod: true,
 		},
 	}),
@@ -758,6 +758,9 @@ func tenantSubtree(resolve managementResolver) func(spec testSpec) {
 			deleteAccepted      bool
 			previousAgentMethod string
 			agentMethodChanged  bool
+			// What the pod VM cleanup spec reads while the cluster is there,
+			// for its checks after the delete.
+			podvmLeft podvmCleanup
 		)
 
 		// Record any spec failure so the cluster delete can honor preserveOnFailure.
@@ -812,6 +815,9 @@ func tenantSubtree(resolve managementResolver) func(spec testSpec) {
 			}
 			if spec.validate.podvmPlacement {
 				validatePodVMPlacementPostCreate(&test)
+			}
+			if spec.validate.podvmCleanup {
+				validatePodVMCleanupPostCreate(&test, &podvmLeft)
 			}
 			if spec.validate.cisBenchmark {
 				validateCISBenchmark(&test, "after creation")
@@ -981,6 +987,9 @@ func tenantSubtree(resolve managementResolver) func(spec testSpec) {
 			}
 			if spec.validate.etcdEncryption {
 				validateEtcdEncryptionPostDelete(&test)
+			}
+			if spec.validate.podvmCleanup {
+				validatePodVMCleanupPostDelete(&test, &podvmLeft)
 			}
 		})
 
@@ -1243,6 +1252,10 @@ type validations struct {
 	// podvmLostPod deletes the pod of one control plane node of a cluster of
 	// the podvm backend and waits for the provider to make it again.
 	podvmLostPod bool
+	// podvmCleanup checks, after the delete of a cluster of the podvm
+	// backend, that the management cluster has no pod, volume claim, Service
+	// or provider object of the cluster, and that its volumes are free.
+	podvmCleanup bool
 }
 
 // managementCluster is the cluster the controller runs on, which a tenant test reaches
