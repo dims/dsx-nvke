@@ -32,9 +32,12 @@
 #                             (default: controller/.local/podvm-e2e-work/<run>)
 #   PODVM_E2E_KATA_GUEST_DIR  a directory with vmlinux and kata-containers.img. When it is set,
 #                             the two guest builds do not run
-#   PODVM_E2E_SCENARIOS       the scenarios to run, out of "1 2 3 8 10" (default: all five)
+#   PODVM_E2E_SCENARIOS       the scenarios to run, out of "1 2 3 8 10" (default: all five),
+#                             or "none" for a run of the specs alone
 #   PODVM_E2E_RUN_LIMIT       minutes after which the run stops itself (default: 75)
 #   PODVM_E2E_SUITE           "false" leaves out the specs of controller/test/e2e (default: true)
+#   NKE_E2E_LABEL_FILTER      the Ginkgo label filter of those specs (default: podvm-happy-path || health)
+#   NKE_E2E_GINKGO_TIMEOUT    their -ginkgo.timeout, whole minutes with the letter m (default: 30m)
 #   CAPNICO_SOURCE_DIR        a writable copy of the CAPNICo module (default: a copy of the Go module)
 #   GITHUB_TOKEN              for clusterctl, which reads provider manifests through the GitHub API.
 #                             No other program of the run gets it
@@ -46,7 +49,7 @@
 #   13 guest-image         18 kata-check         23 api-access          28 scenario-8-delete
 #   14 kata-deploy-image   19 image-load         24 scenario-1          29 scenario-8-reboot
 #   15 base-image          20 cluster-api        25 scenario-2          30 scenario-10
-#   32 suite-build                                                      31 teardown
+#   32 suite-build         33 suite                                     31 teardown
 #
 # No shell trace anywhere: a trace writes the token of the API into the log.
 
@@ -80,6 +83,8 @@ SCENARIOS="${PODVM_E2E_SCENARIOS:-1 2 3 8 10}"
 RUN_LIMIT_MINUTES="${PODVM_E2E_RUN_LIMIT:-75}"
 # The specs of controller/test/e2e, the suite that the other E2E lanes run.
 SUITE="${PODVM_E2E_SUITE:-true}"
+LABEL_FILTER="${NKE_E2E_LABEL_FILTER:-podvm-happy-path || health}"
+GINKGO_TIMEOUT="${NKE_E2E_GINKGO_TIMEOUT:-30m}"
 export KIND_CLUSTER_NAME="${KIND_CLUSTER_NAME:-podvm}"
 # up.sh and down.sh read these three.
 export PODVM_KIND_STATE_DIR="${WORK_DIR}/podvm-kind"
@@ -96,6 +101,10 @@ KATA_SRC="${WORK_DIR}/kata-containers"
 NVKECTL_BIN="${WORKSPACE_ROOT}/cli/bin/nvkectl"
 # The test binary of the suite. In the work directory: it is no diagnostic.
 E2E_BIN="${WORK_DIR}/nvke-e2e.test"
+E2E_CONFIG="${WORK_DIR}/e2e-config.json"
+# The log, the reports and the artifacts of the specs, in the diagnostics.
+SUITE_DIR="${STATE_DIR}/suite"
+SUITE_PID_FILE="${PRIVATE_DIR}/suite.pid"
 SIM_PID_FILE="${PODVM_KIND_STATE_DIR}/nico-sim/nico-sim.pid"
 PORT_FORWARD_PID_FILE="${PRIVATE_DIR}/port-forward.pid"
 # The names of the pages: the example cluster, its address, the node network
@@ -147,7 +156,7 @@ declare -A STEP_CODES=(
   [images]=16 [host-cluster]=17 [kata-check]=18 [image-load]=19 [cluster-api]=20
   [capnico-sim]=21 [management-plane]=22 [api-access]=23 [scenario-1]=24 [scenario-2]=25
   [scenario-3]=26 [scenario-8-add]=27 [scenario-8-delete]=28 [scenario-8-reboot]=29
-  [scenario-10]=30 [teardown]=31 [suite-build]=32
+  [scenario-10]=30 [teardown]=31 [suite-build]=32 [suite]=33
 )
 CURRENT_STEP=""
 STEP_DEADLINE=0
@@ -172,6 +181,9 @@ PORT_FORWARD_RESTARTS=0
 API_PORT=""
 API=""
 TOKEN=""
+# The version that the image build gave the NVKE controller, which a health
+# spec compares with the version that the controller reports.
+CONTROLLER_BUILD_VERSION=""
 
 # The output of the script as it was at its start. A step can fail while the
 # output of a command goes to a file, as in run_logged, and the shell then
@@ -673,6 +685,25 @@ stop_port_forward() {
   PORT_FORWARD_PID=""
 }
 
+# The test binary of the suite, when it still runs: after a script that was
+# killed it goes on against a host cluster that the tear down removes.
+stop_suite() {
+  local pid=""
+  [[ -s "${SUITE_PID_FILE}" ]] && pid="$(cat "${SUITE_PID_FILE}")"
+  # Only that binary: after a run that was killed the number can belong to
+  # another process.
+  if [[ -n "${pid}" ]] && grep -qa "${E2E_BIN##*/}" "/proc/${pid}/cmdline" 2>/dev/null; then
+    log "ending the test binary of the suite, process ${pid}"
+    kill "${pid}" 2>/dev/null
+    for _ in $(seq 1 10); do
+      kill -0 "${pid}" 2>/dev/null || break
+      sleep 1
+    done
+    kill -KILL "${pid}" 2>/dev/null
+  fi
+  rm -f "${SUITE_PID_FILE}"
+}
+
 # The loop devices of the volumes of this run, by the path of their files as
 # the kernel has it. A device stays on a file that is deleted, with its path.
 run_loop_devices() {
@@ -694,6 +725,7 @@ run_loop_devices() {
 # them.
 teardown() {
   local sim_pid="" leftovers=() line devices _
+  stop_suite
   stop_port_forward
   # kind takes the context of the cluster out of the kubeconfig of the run.
   mkdir -p "${PRIVATE_DIR}"
@@ -878,11 +910,23 @@ step_machine_check() {
     aarch64) HOST_ARCH=arm64 ;;
     *) fail "unsupported architecture $(uname -m)" ;;
   esac
-  for command in ${SCENARIOS}; do
-    [[ " 1 2 3 8 10 " == *" ${command} "* ]] || fail "PODVM_E2E_SCENARIOS names ${command}: this script has scenarios 1, 2, 3, 8 and 10"
-  done
-  wants 1 || fail "PODVM_E2E_SCENARIOS has no scenario 1, which makes the cluster of each other scenario"
+  if [[ "${SCENARIOS}" != none ]]; then
+    for command in ${SCENARIOS}; do
+      [[ " 1 2 3 8 10 " == *" ${command} "* ]] || fail "PODVM_E2E_SCENARIOS names ${command}: this script has scenarios 1, 2, 3, 8 and 10"
+    done
+    wants 1 || fail "PODVM_E2E_SCENARIOS has no scenario 1, which makes the cluster of each other scenario"
+  fi
   [[ "${SUITE}" == true || "${SUITE}" == false ]] || fail "PODVM_E2E_SUITE is '${SUITE}': it takes true or false"
+  if [[ "${SUITE}" == true ]]; then
+    [[ "${GINKGO_TIMEOUT}" =~ ^[1-9][0-9]*m$ ]] ||
+      fail "NKE_E2E_GINKGO_TIMEOUT is '${GINKGO_TIMEOUT}': it takes whole minutes with the letter m, as 30m"
+    # The specs make a cluster with the address of the control plane Service
+    # that the cluster of the scenarios has.
+    [[ "${SCENARIOS}" == none ]] || wants 10 ||
+      fail "PODVM_E2E_SCENARIOS has no scenario 10, so the cluster of the scenarios would keep the address that the specs need: add 10, or set PODVM_E2E_SUITE=false"
+  elif [[ "${SCENARIOS}" == none ]]; then
+    fail "PODVM_E2E_SCENARIOS is none and PODVM_E2E_SUITE is false: the run would test nothing"
+  fi
   docker info >/dev/null 2>&1 || fail "cannot reach the Docker daemon"
   [[ "$(id -u)" -eq 0 ]] || sudo -n true 2>/dev/null ||
     fail "sudo with no password is required: up.sh calls modprobe, sysctl and losetup"
@@ -1116,6 +1160,7 @@ step_images() {
   local -a controller_args provider_args profiles_args
   git_sha="$(git -C "${WORKSPACE_ROOT}" rev-parse HEAD)"
   build_version="$(git -C "${WORKSPACE_ROOT}" describe --tags --always --dirty --match 'v*' 2>/dev/null || echo v0.0.0)"
+  CONTROLLER_BUILD_VERSION="${build_version}"
   run_logged node-image-build.log env BASE_IMAGE="${BASE_NODE_IMAGE}" IMAGE="${NODE_IMAGE}" \
     cluster-api-provider-podvm/node-image/build-image.sh
 
@@ -1556,13 +1601,134 @@ step_scenario_10() {
   wait_for "no worker container of the simulator is left" 5 no_worker_container
 }
 
+# ── The specs of controller/test/e2e ────────────────────────────────────────
+
+host_kubectl() { timeout 60 kubectl --context "kind-${KIND_CLUSTER_NAME}" "$@"; }
+
+# suite_progress: reads the output of Ginkgo and writes one line for each spec
+# that ends, with the result and the name of the spec. No other line of that
+# output reaches the job log: all of it is in the diagnostics, which pass the
+# redaction first.
+suite_progress() {
+  local line
+  awk '
+    /^(NVKE with backend|controller management-plane health) / { spec = $0; next }
+    /^• \[[0-9.]+ seconds\]$/ {
+      result = $0
+      sub(/^• \[/, "passed in ", result)
+      sub(/ seconds\]$/, " s", result)
+      print "spec " result ": " spec
+      fflush()
+      next
+    }
+    /^(•|S|P) \[(FAILED|PANICKED|TIMEDOUT|INTERRUPTED|ABORTED|SKIPPED|PENDING)\]/ {
+      # "S [SKIPPED] [0.017 seconds]" becomes "skipped in 0.017 s".
+      result = $0
+      sub(/^(•|S|P) \[/, "", result)
+      sub(/\] \[/, " in ", result)
+      sub(/ seconds\]$/, " s", result)
+      sub(/\]$/, "", result)
+      sub(/^SKIPPED/, "skipped", result)
+      print "spec " result ": " spec
+      fflush()
+    }' | while IFS= read -r line; do log "${line}"; done
+}
+
+# suite_spec_states: one line for each spec that the filter selected, with its
+# state and its name, from the JSON report of Ginkgo. A spec that the filter
+# left out is skipped with no message there, and is not in the list.
+suite_spec_states() {
+  jq -r '.[0].SpecReports[]?
+    | select(.LeafNodeType == "It" and (.State != "skipped" or ((.Failure.Message // "") != "")))
+    | [.State, (((.ContainerHierarchyTexts // []) + [.LeafNodeText]) | join(" "))] | @tsv' \
+    "${SUITE_DIR}/report.json" 2>/dev/null
+}
+
+# suite_results: the count of each state, and each spec that did not pass.
+suite_results() {
+  local states state name
+  states="$(suite_spec_states)"
+  if [[ -z "${states}" ]]; then
+    log "the specs left no report at ${SUITE_DIR}/report.json"
+    return 0
+  fi
+  log "the specs: $(cut -f1 <<<"${states}" | sort | uniq -c | awk '{printf "%s%s %s", sep, $1, $2; sep = ", "}')"
+  while IFS=$'\t' read -r state name; do
+    [[ "${state}" == passed ]] || log "  ${state}: ${name}"
+  done <<<"${states}"
+}
+
+# The specs of controller/test/e2e on the host cluster of this run, started as
+# ci/nico-vms-e2e.sh starts them: the binary on this host, a config file with
+# the kubeconfig and the context of the host cluster, the label filter, the
+# JUnit report and the artifacts of the specs in the diagnostics, and then the
+# check that no spec skipped at run time but in the two files that
+# backend-e2e-lib.sh accepts. Four things differ from that script:
+#   - -test.run. The binary also carries the unit tests of the package, which
+#     the merge gate runs. They are no part of this lane.
+#   - No -ginkgo.fail-fast. The filter of the lane selects one cluster, and a
+#     run that goes on after a spec failed shows each spec that fails.
+#   - A JSON report beside the JUnit report. The lines of this step and the
+#     digest of a failure read it.
+#   - The output goes to a file of the diagnostics, as that of each other
+#     step, and the job log gets one line for each spec.
+# The specs make their own cluster, with the address of the control plane
+# Service of the example, so no other cluster may be there.
+step_suite() {
+  local minutes="${GINKGO_TIMEOUT%m}" rc=0 clusters failed
+  clusters="$(host_kubectl get clusters.cluster.x-k8s.io -A --no-headers 2>/dev/null | grep -c . || true)"
+  [[ "${clusters}" -eq 0 ]] ||
+    fail "the host cluster has ${clusters} tenant cluster(s) before the specs start, and the specs need the address of its control plane Service"
+  [[ -x "${E2E_BIN}" ]] || fail "no test binary at ${E2E_BIN}: the step suite-build makes it"
+  mkdir -p "${SUITE_DIR}"
+  jq -n --arg kubeconfig "${KUBECONFIG}" --arg context "kind-${KIND_CLUSTER_NAME}" \
+    '{kube: {kubeconfig: $kubeconfig, context: $context}, lifecycle: {preserveOnFailure: true}}' >"${E2E_CONFIG}"
+  printf '%s\n' "${SUITE_DIR}/e2e.log" >"${STATE_DIR}/step-log.txt"
+  log "running the specs that match '${LABEL_FILTER}', Ginkgo timeout ${GINKGO_TIMEOUT}; their output is in ${SUITE_DIR}/e2e.log"
+  # The inner shell writes its ID down and then becomes the test binary, so
+  # that the tear down finds a binary that still runs after this script was
+  # killed. The binary runs in the directory of its reports, where the specs
+  # write tenant-diagnostics.json for a cluster that does not come up.
+  # shellcheck disable=SC2016  # the inner shell expands its own arguments
+  limited bash -c 'echo "$$" >"$1"; cd "$2"; shift 2; exec "$@"' _ "${SUITE_PID_FILE}" "${SUITE_DIR}" \
+    env NVKE_CONTROLLER_RELEASES_DIR="${CONTROLLER_ROOT}/test/fixtures/fleet-releases" \
+    NVKE_CONTROLLER_EXPECTED_VERSION="${CONTROLLER_BUILD_VERSION}" \
+    "${E2E_BIN}" \
+    -test.run='^TestE2E$' \
+    -test.v \
+    -test.timeout="$((minutes + 5))m" \
+    -e2e.config="${E2E_CONFIG}" \
+    -ginkgo.v \
+    -ginkgo.no-color \
+    -ginkgo.fail-on-empty \
+    -ginkgo.timeout="${GINKGO_TIMEOUT}" \
+    "-ginkgo.label-filter=${LABEL_FILTER}" \
+    "-ginkgo.junit-report=${SUITE_DIR}/junit.xml" \
+    "-ginkgo.json-report=${SUITE_DIR}/report.json" \
+    "-e2e.artifacts-dir=${SUITE_DIR}/artifacts" \
+    2>&1 | tee "${SUITE_DIR}/e2e.log" | suite_progress >&3 || rc=$?
+  rm -f "${SUITE_PID_FILE}"
+  suite_results
+  if ((rc != 0)); then
+    failed="$(suite_spec_states | awk -F'\t' '$1 != "passed" && $1 != "skipped" {n++; if (n == 1) first = $2} END {if (n) printf "%s spec(s) did not pass, the first: %s", n, first}')"
+    fail "the specs that match '${LABEL_FILTER}' failed with exit code ${rc}: ${failed:-the report names no spec that failed}"
+  fi
+  # The list of backend-e2e-lib.sh as it is: pod_cidr_test.go, whose spec is
+  # for a cluster with two pod ranges, and oidc_test.go, because OIDC is off
+  # in the deploy path of this host cluster.
+  e2e_assert_no_new_skips log "${SUITE_DIR}/e2e.log" ||
+    fail "a spec skipped at run time that this lane expects to run; the line above names its file"
+  e2e_wait_for_zero_tenant_clusters host_kubectl log ||
+    fail "the specs passed and left a tenant cluster on the host cluster"
+}
+
 # ── The run ─────────────────────────────────────────────────────────────────
 
 mkdir -p "${STATE_DIR}" "${WORK_DIR}" "${PRIVATE_DIR}"
 chmod 700 "${PRIVATE_DIR}"
 rm -f "${DIAGNOSTICS_MARKER}" "${STATE_DIR}/step-times.tsv" "${STATE_DIR}/failure.txt"
 RUN_DEADLINE=$((SECONDS + RUN_LIMIT_MINUTES * 60))
-log "run ${RUN_ID}: scenarios ${SCENARIOS}, limit ${RUN_LIMIT_MINUTES} min, diagnostics in ${STATE_DIR}, work files in ${WORK_DIR}"
+log "run ${RUN_ID}: scenarios ${SCENARIOS}, specs $([[ "${SUITE}" == true ]] && echo "'${LABEL_FILTER}'" || echo none), limit ${RUN_LIMIT_MINUTES} min, diagnostics in ${STATE_DIR}, work files in ${WORK_DIR}"
 start_state_monitor
 
 # The limits are those of the plan of the lane, section 3: about four times
@@ -1595,4 +1761,9 @@ if wants 8; then
   run_step scenario-8-reboot 5 step_scenario_8_reboot
 fi
 if wants 10; then run_step scenario-10 5 step_scenario_10; fi
+# The Ginkgo timeout, 5 minutes more for the timeout of go test behind it, 5
+# for the wait until no tenant cluster is left, and 2 for the rest.
+if [[ "${SUITE}" == true ]]; then
+  run_step suite "$((${GINKGO_TIMEOUT%m} + 12))" step_suite
+fi
 log "each step passed"
