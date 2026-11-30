@@ -409,6 +409,11 @@ func (r *MachineReconciler) deletePodWithNoNode(ctx context.Context, pod *corev1
 // A guest can write to a claim only from the start of a pod that mounts it, so
 // the record is there before any state of the node is. A write of the record
 // that fails ends the run, and no pod is made.
+//
+// The provider makes the claims only for a machine whose claims cannot hold
+// state yet. For each other machine it makes no claim. It checks the two
+// claims before it makes anything, and a lost claim ends the run. See
+// requireClaims.
 func (r *MachineReconciler) createPodResources(
 	ctx context.Context,
 	machine *infrav1.PodVMMachine,
@@ -423,14 +428,20 @@ func (r *MachineReconciler) createPodResources(
 		return err
 	}
 
+	canHoldState := claimsCanHoldState(recorded)
+	if canHoldState {
+		if err := r.requireClaims(ctx, machine, recorded.Status.VolumeClaims); err != nil {
+			return err
+		}
+	}
 	if err := r.ensureBootstrapSecret(ctx, machine, ownerMachine, labels, logger); err != nil {
 		return err
 	}
-	varClaim, etcdClaim, err := r.ensureClaims(ctx, machine, labels, logger)
-	if err != nil {
-		return err
-	}
-	if !claimsCanHoldState(recorded) {
+	if !canHoldState {
+		varClaim, etcdClaim, err := r.ensureClaims(ctx, machine, labels, logger)
+		if err != nil {
+			return err
+		}
 		if err := r.recordVolumeClaims(ctx, machine, varClaim.UID, etcdClaim.UID, logger); err != nil {
 			return err
 		}
@@ -580,6 +591,67 @@ func (r *MachineReconciler) ensureClaim(
 	}
 	logger.Info("Made a volume claim", "claim", key.Name, "podNamespace", key.Namespace)
 	return claim, nil
+}
+
+// requireClaims checks the two volume claims of a machine whose claims can
+// hold the state of a node, and makes none. A claim is lost when it is gone,
+// when it is not the recorded claim, when it is being deleted, or when it lost
+// its volume. An empty claim in its place would start the node with no state
+// under the identity of the machine. For etcd that is a member that comes
+// back with no data. So the provider reports the loss in the Ready condition,
+// and the caller makes no pod.
+//
+// The provider cannot see whether a guest wrote to a claim. So each claim of
+// a machine with the record counts, also when its first pod never ran.
+//
+// The record is nil for a provisioned machine that was made before the
+// provider kept the record. Its claims are known by their owner labels then.
+func (r *MachineReconciler) requireClaims(
+	ctx context.Context,
+	machine *infrav1.PodVMMachine,
+	record *infrav1.PodVMVolumeClaimsStatus,
+) error {
+	claims := []struct {
+		name     string
+		recorded types.UID
+	}{
+		{name: varClaimName(machine.Status.PodName)},
+		{name: etcdClaimName(machine.Status.PodName)},
+	}
+	if record != nil {
+		claims[0].recorded, claims[1].recorded = record.VarUID, record.EtcdUID
+	}
+
+	var lost []string
+	for _, entry := range claims {
+		key := client.ObjectKey{Namespace: machine.Status.PodNamespace, Name: entry.name}
+		claim := &corev1.PersistentVolumeClaim{}
+		err := r.apiReader.Get(ctx, key, claim)
+		switch {
+		case apierrors.IsNotFound(err):
+			lost = append(lost, fmt.Sprintf("PersistentVolumeClaim %s is gone", key))
+		case err != nil:
+			return fmt.Errorf("failed to get PersistentVolumeClaim %s: %w", key, err)
+		case record != nil && claim.UID != entry.recorded:
+			lost = append(lost, fmt.Sprintf(
+				"PersistentVolumeClaim %s is not the claim of this machine: it has the UID %s, and the record of the machine has %s",
+				key, claim.UID, entry.recorded))
+		case record == nil && !ownedBy(claim, machine):
+			return resourceConflict("PersistentVolumeClaim", key)
+		case !claim.DeletionTimestamp.IsZero():
+			lost = append(lost, fmt.Sprintf("PersistentVolumeClaim %s is being deleted", key))
+		case claim.Status.Phase == corev1.ClaimLost:
+			lost = append(lost, fmt.Sprintf("PersistentVolumeClaim %s lost its volume", key))
+		}
+	}
+	if len(lost) == 0 {
+		return nil
+	}
+	return &machineProblem{
+		reason: infrav1.VolumeClaimLostReason,
+		message: fmt.Sprintf("%s. The volume claims of a machine hold the state of its node, "+
+			"so the provider makes no empty claim and no pod. Replace the node", strings.Join(lost, ", and ")),
+	}
 }
 
 // claimsCanHoldState reports whether a guest of the machine can have written

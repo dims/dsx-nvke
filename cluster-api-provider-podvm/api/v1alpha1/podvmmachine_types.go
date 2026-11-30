@@ -179,9 +179,14 @@ type PodVMMachineStatus struct {
 	// from the start of a pod that mounts it. So the claims of a machine with
 	// no record, and with no provisioned flag, hold no state of a node.
 	//
+	// The provider makes no claim for a machine with the record. Each time
+	// it must make a pod, both claims must exist with the recorded UID. A
+	// claim that is gone, or that another object replaced, is lost state of
+	// the node, and the Ready condition reports it.
+	//
 	// A machine that has a pod and no record gets the record when both of its
 	// claims exist. Such a machine was made before the provider kept the
-	// record.
+	// record. Until then its provisioned flag counts as the record.
 	// +optional
 	VolumeClaims *PodVMVolumeClaimsStatus `json:"volumeClaims,omitempty"`
 }

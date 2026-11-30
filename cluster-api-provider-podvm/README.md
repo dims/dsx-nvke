@@ -474,6 +474,10 @@ keeps its state on the two volumes. The provider does not copy the bootstrap
 Secret again when the copy exists. A pod in the phase `Failed` or `Succeeded`
 counts as lost: the provider deletes it and makes it again.
 
+The new pod needs both volume claims of the machine as they were. When one of
+them is lost, the provider makes no pod, see
+[A lost volume claim](#a-lost-volume-claim).
+
 While the new pod starts, `status.addresses`, the provider ID and the
 provisioned flag stay as they are. The NVKE controller already knows the node
 by them, and a removed address would look like a lost machine. Only the `Ready`
@@ -487,6 +491,53 @@ machine has a new boot ID, which is the signal that the NVKE controller waits
 for. The provider does not remove the annotation and does not write the
 annotation `nvke.nvidia.com/reboot-complete-timestamp`: the NVKE controller
 removes its request when it sees the new boot ID.
+
+### A lost volume claim
+
+The two volume claims hold the state of the node: `/var` with the identity of
+the node, and the data of its etcd member. A node that starts on an empty
+volume, with the name and the address of the machine, is not the node from
+before. For etcd it is a member that comes back with no data. So the provider
+makes no empty claim for a machine whose claims can hold state.
+
+The provider keeps a record for this. After it made the two claims of a new
+machine, and before it makes the first pod, it writes the UIDs of the claims
+to `status.volumeClaims`. A guest can write to a claim only from the start of
+a pod that mounts it, so the claims of a machine with no record are empty. A
+claim that is gone before the record exists is made again.
+
+Each time the provider must make a pod for a machine with the record, it reads
+the two claims first. A claim is lost when one of these is true:
+
+- The claim is gone.
+- The claim has another UID than the record has. Another object took the
+  name, with or without the owner labels of the machine.
+- The claim is being deleted.
+- The claim is in the phase `Lost`: its volume is gone.
+
+The provider then makes no claim and no pod. The `Ready` condition of the
+`PodVMMachine` is false with the reason `VolumeClaimLost`, and the message
+names each lost claim:
+
+```
+PersistentVolumeClaim <pod-namespace>/<name>-etcd is gone. The volume claims of a machine hold the state of its node, so the provider makes no empty claim and no pod. Replace the node
+```
+
+Cluster API copies the reason and the message to the `InfrastructureReady`
+condition of the Machine. `status.addresses`, the provider ID and the
+provisioned flag stay, as for a lost pod. The provider looks again each 30
+seconds, and the state does not clear by itself.
+
+The way out is a new machine: replace the node, see
+[A node that lost a volume claim](#a-node-that-lost-a-volume-claim). The
+delete of the machine completes, because the provider takes an object that is
+gone as deleted. A cluster with one control plane node cannot replace that
+node, so there the loss of a volume claim is the loss of the cluster.
+
+A provisioned machine with no record was made before the provider kept the
+record. Its provisioned flag counts as the record, so a claim of it that is
+gone is lost too. Its claims are known by their owner labels. It gets the
+record when its pod and both of its claims exist.
 
 ### Delete
 
@@ -566,6 +617,7 @@ The `Ready` condition of a `PodVMMachine` has one of these reasons:
 | `NoAddressAvailable` | False | Each address of the range of the cluster is in use |
 | `ResourceConflict` | False | An object with the name that the provider needs exists in the pod namespace and belongs to something else. The provider does not change it and does not delete it |
 | `CreateRejected` | False | The API server of the host cluster rejected the pod, a volume claim or the copy of the bootstrap Secret. See [When a machine is ready](#when-a-machine-is-ready) |
+| `VolumeClaimLost` | False | A volume claim of a machine whose claims can hold state is gone, is being deleted, lost its volume, or is not the claim of the record. The provider makes no empty claim and no pod. See [A lost volume claim](#a-lost-volume-claim) |
 | `WaitingForPod` | False | The pod is not made yet, the pod does not run yet, or the provider deletes the pod and a new pod follows |
 | `FailureDomainUnavailable` | False | The scheduler cannot place the pod, and the pod has the node rule of a failure domain. See [A pod with no place](#a-pod-with-no-place) |
 | `PodUnschedulable` | False | The scheduler cannot place the pod, and the pod has no node rule. See [A pod with no place](#a-pod-with-no-place) |
@@ -627,10 +679,20 @@ Each limit is read from the code and is not tested.
   object an empty status and a new UID. Each machine then takes a new address.
   It also reports its own pod with the reason `ResourceConflict`, because the
   pod carries the UID of the old object.
-- **A volume claim that is gone is made again, empty.** When the pod and a
-  volume claim of a machine are gone, the provider makes both again and
-  reports nothing, also for a machine that ran before. The node then starts
-  on an empty volume, with a join token that is used up.
+- **A lost volume claim shows only when the provider must make a pod.** The
+  provider reads the claims of a machine only then. A claim that goes, or
+  that another object replaces, while its pod runs shows when that pod is
+  gone. Kubernetes holds a claim that a pod uses, so such a claim goes only
+  after its finalizer was removed. A claim that loses its volume while its
+  pod runs shows at the same time.
+- **The provider does not look into a volume.** The record names the two
+  claims. A volume that is wiped or replaced behind a claim that stays is not
+  seen, and neither is the content of a volume.
+- **A claim that goes before its first pod ever ran counts as lost.** The
+  provider writes the record before it makes the first pod, and it cannot see
+  whether a guest wrote to a claim. So from the record on a claim that is
+  gone is lost state, also for a pod that never started, and the machine
+  needs a replace for a volume that was empty. A unit test shows this one.
 - **The message does not carry the state of the container.** A container that
   starts again and again shows as `WaitingForNodeAgent`. A pod that cannot
   pull its image shows as `WaitingForPod`. The cause needs a look at the pod.
@@ -675,6 +737,9 @@ provider in the form of this page shows these:
   Service whose selector the provider sets back. Their tests use a fake
   client, with no load balancer and no controller that fills the endpoints of
   a Service.
+- A lost volume claim: the record in `status.volumeClaims`, the reason
+  `VolumeClaimLost`, and the replace of such a node. Their tests use a fake
+  client, with no volume and no NVKE controller.
 
 One restart of the container `node` in place ran, on arm64 with a guest that
 boots with ACPI. The container of a control plane node ended after a reboot in
@@ -959,6 +1024,42 @@ run no Machine moved to another failure domain.
 
 The replace of a node after the loss of its host node is not tested. For the
 delete of such a machine, see [Limits](#limits).
+
+#### A node that lost a volume claim
+
+A machine with the reason `VolumeClaimLost` has no pod, and the provider
+makes none, see [A lost volume claim](#a-lost-volume-claim). NVKE shows the
+node as not ready and does not show why. The reason is on the `PodVMMachine`
+and on the Machine:
+
+```bash
+kubectl get podvmmachines --all-namespaces \
+  -o custom-columns='NAME:.metadata.name,REASON:.status.conditions[?(@.type=="Ready")].reason'
+```
+
+Such a node needs no change of the count first. The rule above is for a
+healthy node, and the NVKE controller takes the delete of a control plane
+node that it shows as not ready. Send the delete with `forceUnreachable`,
+because no node agent answers:
+
+```bash
+curl -X DELETE "<API_URL>/api/nodes/<NODE_ID>" \
+  -H 'Content-Type: application/json' \
+  -d '{"forceUnreachable": true}'
+```
+
+The cluster then has fewer nodes than the count, and the NVKE controller
+makes a new node by itself, with a new Machine, a new address and two new
+claims. The provider deletes what is left of the old machine: the claim that
+still exists and the copy of the bootstrap Secret.
+
+A cluster with one control plane node cannot do this. The NVKE controller
+refuses the delete of the last joined control plane node, and no other node
+has the data of etcd. There the loss of a volume claim is the loss of the
+cluster.
+
+These steps are from the code of the NVKE controller and of the provider. No
+run shows them.
 
 ### Fill a failure domain in a test
 
@@ -1269,7 +1370,7 @@ For a machine that is not ready, read the reason and the message of its
 `Ready` condition first, see
 [Reasons of the Ready condition](#reasons-of-the-ready-condition). The table
 below has faults that show in another way. Each one was seen in a test
-cluster.
+cluster, but for the last row, which is from the code.
 
 | Symptom | Cause | What to do |
 |---|---|---|
@@ -1281,6 +1382,7 @@ cluster.
 | `ss -K` in a node ends with the exit code 0 and closes nothing | The guest kernel has no socket diagnostics with the destroy operation. The node agent then counts a connection as closed that is still open | Build the guest kernel with `INET_DIAG`, `INET_TCP_DIAG` and `INET_DIAG_DESTROY` |
 | A cluster is provisioned, each node is Ready, and pods on two nodes do not reach each other | The NVKE controller does not check the pod network between the nodes. The guest kernel has no Open vSwitch or no Geneve, or the node network does not connect the nodes with no address translation | Run the check of [Check the pod network after a create](#check-the-pod-network-after-a-create) after each create. Then check the guest kernel and [The node network](#the-node-network) |
 | A reboot request takes about 30 minutes | The NVKE controller tries a reboot in the guest first. That is a restart of the container in place, so the virtual machine stays and the boot ID does not change | Turn that reboot off, see [What the NVKE controller needs](#what-the-nvke-controller-needs) |
+| A node stays not ready in NVKE after its pod was lost, and no new pod comes | A volume claim of the machine is lost, and the `PodVMMachine` has the reason `VolumeClaimLost`. The provider makes no empty claim, because the node would start with no state | Replace the node, see [A node that lost a volume claim](#a-node-that-lost-a-volume-claim) |
 
 [The README of the node image](node-image/README.md) has the causes on the
 Kata side and the settings of the handler and of the RuntimeClass.

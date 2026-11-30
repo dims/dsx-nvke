@@ -381,6 +381,19 @@ func TestMachineReconcilerDeletesAMachineInEachState(t *testing.T) {
 				return true
 			},
 		},
+		{
+			name:    "pod and a volume claim lost, and the loss reported",
+			objects: func() []client.Object { return machineObjects(newInfraMachine(testMachineName)) },
+			prepare: func(t *testing.T, reconciler *MachineReconciler, k8sClient client.Client) bool {
+				reconcileUntilNodeAgentAnswers(t, reconciler, k8sClient, testMachineName)
+				require.NoError(t, k8sClient.Delete(context.Background(), getClaim(t, k8sClient, etcdClaimName(testMachineName))))
+				require.NoError(t, k8sClient.Delete(context.Background(), getPod(t, k8sClient, testMachineName)))
+				reconcileMachine(t, reconciler, testMachineName)
+				requireReadyCondition(t, getInfraMachine(t, k8sClient, testMachineName).Status.Conditions,
+					metav1.ConditionFalse, infrav1.VolumeClaimLostReason)
+				return true
+			},
+		},
 	}
 
 	for _, test := range tests {
