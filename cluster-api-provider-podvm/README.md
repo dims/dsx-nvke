@@ -673,6 +673,83 @@ A machine that needs an address shows `PodNamespaceNotFound`,
 - It does not build the node image. The image must meet the pod contract above,
   as the image of `node-image/` does.
 
+## Security and trust
+
+### The pod and its runtime
+
+The container of a pod is privileged, and the pod has no host network, no
+`hostPath` volume and no service account token of the host cluster, see
+[Isolation](#isolation). What the privilege reaches depends on the runtime
+of the pod.
+
+`spec.runtimeClassName` of a `PodVMCluster` is a name. The provider writes
+it into each pod and checks nothing about it. It does not check that the
+handler of the RuntimeClass is Kata, and it does not check the settings of
+the handler. With a handler that shares the kernel of the host node, the
+same pod is a privileged container on the host node. So the isolation of a
+node is the isolation of the RuntimeClass that its `PodVMCluster` names.
+
+### Who may create the objects
+
+The provider has no admission check of its own. It takes the fields of its
+objects as they are:
+
+- A `PodVMCluster` names the pod namespace, the RuntimeClass and the network
+  attachment.
+- A `PodVMMachineTemplate` and a `PodVMMachine` name the image and the size.
+- A RuntimeClass names the handler that a pod runs in.
+
+So whoever can create one of these objects decides where a privileged pod
+runs, what it runs, and in what. The operator of the host cluster must
+restrict who may create a `PodVMCluster`, a `PodVMMachineTemplate`, a
+`PodVMMachine` and a RuntimeClass. The NVKE controller makes the first two
+from the cluster request of its caller, so a caller of that API sets their
+fields.
+
+### The node network
+
+Each pod has a second interface on the node network, see
+[The node network](#the-node-network). A NetworkPolicy of the host cluster
+may not cover that interface: it depends on the network plugins of the host
+cluster. The provider makes no policy for it. The nodes answer on that
+network, among others the node agent on port 15005 and the API server on
+port 6443. So the operator of the host cluster must say what guards the node
+network: which pods can get an interface there, and what can reach the nodes
+on it.
+
+### The rights of the provider
+
+The role of the provider is a ClusterRole, bound for the whole host cluster,
+because `spec.podNamespace` can name each namespace. `config/rbac/role.yaml`
+has it. In each namespace the provider can do this:
+
+| Object | Rights | What the provider needs them for |
+|---|---|---|
+| Secrets | get, create, delete | It reads the bootstrap data Secret of a Machine and the kubeconfig Secret of the new cluster. It makes and deletes the copy of the bootstrap data in the pod namespace. It cannot list Secrets |
+| Volume claims | get, create, delete | The two claims of each machine |
+| Pods | get, list, watch, create, delete | The pod of each machine, which is privileged |
+| Services | get, list, watch, create, patch, delete | The control plane Service. The patch right is for its selector |
+
+The role does not hold the provider to its own objects. The code does: the
+provider changes and deletes only an object that carries its owner labels.
+With the role alone, the provider can read each Secret of the host cluster
+whose name it knows, and it can make a privileged pod in each namespace.
+
+### The identity of a node
+
+A pod has no TPM, so a node gets its SPIRE identity from a join token. The
+token is in the bootstrap data, and it works one time. The provider copies
+the bootstrap data into the pod namespace, and the pod mounts the copy read
+only. So whoever can read Secrets in the pod namespace, or in the namespace
+of the Machine, can read the bootstrap data of a node.
+
+The provider also calls the new cluster, to set the provider ID of a Node,
+see [How the Node gets its provider ID](#how-the-node-gets-its-provider-id).
+Without OIDC it uses the kubeconfig Secret of the new cluster and has the
+rights of that kubeconfig there. With OIDC in the NVKE controller it has an
+identity of its own, with the role `nvke:podvm-manager`, which can read and
+patch Nodes.
+
 ## Availability
 
 The provider gives no guarantee for the quorum of a control plane.
@@ -1216,6 +1293,44 @@ behavior is absent.
 | A control plane node joins after the first control plane node of the cluster is replaced or starts again | A node agent with the fix that builds the config of the kubeadm step `upload-certs` on each control plane node | kubeadm takes the address of the default route, which is on the first interface of a pod. The certificate of the API server does not have that address, so the step fails, and no node joins |
 | A control plane node joins after etcd encryption was turned on for a cluster that exists | A node agent with the fix that leaves the `kubeadm-config` ConfigMap as it is when etcd encryption is turned on | The kubelet of the new node refuses the pod of the API server, and the node does not join |
 | The provider sets the provider ID of a Node in a cluster with OIDC | A chart of the NVKE controller with the role `nvke:podvm-manager` for the identity of the provider, which `capi.rbac.podvm` renders | The new cluster does not know the provider. The read of the Node is rejected, and no Node gets its provider ID |
+
+## What must match
+
+A node of this provider is made of parts that are built apart. The table has
+each part, what must match, and where its pin is today. A path that starts
+with `controller/`, `agent/` or `make/` is from the root of the repository.
+Each other path is in this folder. Nothing in the provider checks that the
+parts match, but for the CRD.
+
+| Part | What must match | The pin of today |
+|---|---|---|
+| The provider and its CRDs | The image of the provider and the manifests of `config/` are from one tree. With an older `PodVMMachine` CRD a new machine has the reason `CRDOutdated` | No image and no manifest is published. Both come from the tree, see [Install](#install) |
+| The Kubernetes version of a node | A node runs the version of its node image, so each version needs an image | `CAPD_KINDEST_NODE_TAG` in `controller/hack/capd-kindest-node/build-image.sh` |
+| The node agent | The node image has the node agent of the tree that built it. The NVKE controller reads its version, and the agent needs the changes of [What this provider needs from NVKE](#what-this-provider-needs-from-nvke) | `agent/`, with the version of `git describe`, see [The base image](node-image/README.md#the-base-image) |
+| The layout of the bootstrap data | The provider mounts the key `value` of the Secret copy at `/etc/podvm/bootstrap`. The program `podvm-bootstrap` of the node image reads it there, as the cloud-config of the NVKE controller | `bootstrapMountPath` and `bootstrapDataKey` in `controllers/machine_resources.go`, and `node-image/bootstrap/` |
+| The readiness program | The readiness probe of a control plane pod runs `/usr/local/bin/podvm-endpoint-ready`, and the node image has the program at that path | `endpointReadyCommand` in `controllers/machine_resources.go`, and `node-image/podvm-endpoint-ready` |
+| The rest of the pod contract | The device paths, the environment and the ports of [The pod](#the-pod) | The constants at the top of `controllers/machine_resources.go`, and [The contract with the provider](node-image/README.md#the-contract-with-the-provider) |
+| The guest kernel | The kernel of the Kata release, with the 11 options that a node needs on top | `node-image/kernel/ovs.conf` and `node-image/kernel/sockdiag.conf`, and `KATA_KERNEL_VERSION` in `controller/hack/podvm-kind/kata-guest-source.sh` |
+| The Kata agent | A guest image whose Kata agent has the two changes for a container that runs systemd | `KATA_AGENT_REPO`, `KATA_AGENT_BRANCH` and `KATA_AGENT_COMMIT` in `controller/hack/podvm-kind/kata-guest-source.sh` |
+| The runtime handler and its settings | Kata Containers with its Rust runtime and Cloud Hypervisor, and a handler that names the guest kernel and the guest image, with direct I/O for block volumes, the memory overhead and `privileged_without_host_devices = true` | `KATA_VERSION` in `controller/hack/podvm-kind/kata-guest-source.sh`, and `controller/hack/podvm-kind/kata-deploy-values.yaml` |
+| The additions for arm64 | A Kata installer image with the configuration of Cloud Hypervisor for the Rust runtime, a guest that boots with ACPI, and a node image that waits for a right clock | `controller/hack/podvm-kind/kata-deploy-image.sh`, `controller/hack/podvm-kind/kata-deploy-values-arm64.yaml`, and `node-image/clock/` |
+| The second network of the host cluster | Multus, and a network attachment that takes the address and the hardware address from the pod annotation | `MULTUS_VERSION` and `CNI_PLUGINS_VERSION` in `controller/hack/podvm-kind/up.sh`, and `config/samples/networkattachmentdefinition.yaml` |
+| The block volumes of the host cluster | A storage class for block volumes that binds at the first use | `LOCAL_STATIC_PROVISIONER_VERSION` in `controller/hack/podvm-kind/up.sh`, `controller/hack/podvm-kind/local-static-provisioner-values.yaml`, and `config/samples/storageclass.yaml` |
+| The load balancer of the host cluster | A load balancer that gives a Service a fixed address | `METALLB_VERSION` in `controller/hack/podvm-kind/up.sh`, and `controller/hack/podvm-kind/metallb.yaml` |
+| Cluster API | Core that serves `cluster.x-k8s.io/v1beta2` | `CAPI_VERSION` in `make/tool-versions.mk`, and `sigs.k8s.io/cluster-api` in `go.mod` |
+
+The pins of the host cluster are those of the kind host cluster of
+[controller/hack/podvm-kind](../controller/hack/podvm-kind/README.md). Each
+test of the provider used such a host cluster. [Install](#install) and
+[the README of the node image](node-image/README.md) say what each part must
+give.
+
+The spec of a `PodVMMachine` cannot change, but what its pod runs in can. The
+RuntimeClass, its handler, the guest kernel and the guest image belong to the
+host cluster, and a machine knows the RuntimeClass by its name only. So a
+change of one of them reaches a machine when its next pod starts, after a
+lost pod or a reboot request. A container that starts again in the same pod
+stays in the same guest.
 
 ## Install
 
