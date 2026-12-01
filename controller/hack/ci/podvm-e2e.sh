@@ -250,6 +250,17 @@ FETCH_FAULT='429 Too Many Requests|toomanyrequests|httpReadSeeker: failed open|c
 # place that serves a file can fail for some minutes, and a try right after
 # the failure can meet the same fault.
 FETCH_RETRY_WAITS=(20 60 120)
+# helm names the address that it could not fetch. A wait of the list above is
+# blind for such a fault: the release downloads of GitHub answered "618
+# jwt:expired" for one chart on one runner in four tries over three minutes,
+# while another runner got that chart in the same minutes and lost another
+# one. The cause is not known. A redirect that a store on the way keeps for
+# longer than its signed target lives would give that fault. So before the
+# next try the script asks each address that failed itself, each
+# FETCH_ADDRESS_INTERVAL seconds, until it answers again, and for
+# FETCH_ADDRESS_LIMIT seconds at most.
+FETCH_ADDRESS_INTERVAL=20
+FETCH_ADDRESS_LIMIT=300
 SUITE_PID_FILE="${PRIVATE_DIR}/suite.pid"
 # The token cache of the nvkectl that the specs start. Each program that the
 # test binary starts has this directory in its environment.
@@ -432,12 +443,77 @@ ended_by() {
 # diagnostics. When the step fails, the end of that file goes to the job log,
 # after the redaction: print_failure_digest reads the name that this leaves.
 #
+# address_status URL [CURL OPTION...]: the status of the last answer to a GET
+# of the address, through its redirects, and 000 when no answer came.
+address_status() {
+  local url="$1" status
+  shift
+  status="$(curl --silent --location --max-time 60 --output /dev/null --write-out '%{http_code}' "$@" "${url}" 2>/dev/null || true)"
+  printf '%s\n' "${status:-000}"
+}
+
+# wait_for_addresses FILE: the wait before the next try of a command whose
+# log FILE has fetch faults of helm. It asks each address that failed, in
+# this try and in each one before it, until all of them answer in one round.
+# One chart can fail in one try and another one in the next, and each try
+# fetches each chart again, so a try is only worth it when all of them answer.
+#
+# An address has to answer three times in a row: a look at such an address
+# showed two stored answers that took turns. Before that the script sends one
+# request that asks each store on the way to get the answer again. The answer
+# to that request does not count, because helm asks without it.
+#
+# The wait ends after FETCH_ADDRESS_LIMIT seconds, and after half of what is
+# left of the step, so that the try after it has as much time as the wait.
+# The try then starts all the same.
+#
+# An address comes from a line of a log and goes to curl. So only what starts
+# with https:// counts as one: no line can give curl an option or another
+# scheme.
+wait_for_addresses() {
+  local file="$1" started="${SECONDS}" limit url status="" bad first=true
+  local -a urls
+  mapfile -t urls < <(grep -E -o 'failed to fetch https://[^ ]+ : ' "${file}" | cut -d' ' -f4 | sort -u)
+  limit=$(((STEP_DEADLINE - SECONDS) / 2))
+  ((limit <= FETCH_ADDRESS_LIMIT)) || limit="${FETCH_ADDRESS_LIMIT}"
+  while :; do
+    bad=""
+    for url in "${urls[@]}"; do
+      address_status "${url}" --header 'Cache-Control: no-cache' --header 'Pragma: no-cache' >/dev/null
+      for _ in 1 2 3; do
+        status="$(address_status "${url}")"
+        if [[ "${status}" != [23]?? ]]; then
+          bad="${url}"
+          break 2
+        fi
+      done
+    done
+    if [[ -z "${bad}" ]]; then
+      log "each of the ${#urls[@]} address(es) that failed answers again, $((SECONDS - started)) s after the fault"
+      return 0
+    fi
+    if [[ "${first}" == true ]]; then
+      first=false
+      # What tells a stored answer from a fault of the place that serves the
+      # file: a query string makes an address that no store has an answer for.
+      log "WARNING: ${bad} answers ${status}, and $(address_status "${bad}?fresh=$(date +%s)") with a query string that no store on the way has seen"
+    fi
+    if ((SECONDS - started + FETCH_ADDRESS_INTERVAL > limit)); then
+      log "WARNING: ${bad} still answers ${status} after $((SECONDS - started)) s; the next try starts all the same"
+      return 0
+    fi
+    sleep "${FETCH_ADDRESS_INTERVAL}"
+  done
+}
+
 # A command that pulls an image or downloads what a build needs runs again
-# after a fetch fault, up to three times, with the waits of FETCH_RETRY_WAITS
-# between two tries: FETCHING_LOGS has the logs of those commands. The fault
-# must be in the lines that this try wrote. A command that fails for another
-# reason ends the step at its first try, and a command that fails four times
-# ends it with the output of the last try.
+# after a fetch fault, up to three times: FETCHING_LOGS has the logs of those
+# commands. The fault must be in the lines that this try wrote. Between two
+# tries it waits for the addresses that failed when the fault names an https
+# address, as helm does, see wait_for_addresses, and else the seconds of
+# FETCH_RETRY_WAITS. A command that fails for another reason ends the step at
+# its first try, and a command that fails four times ends it with the output
+# of the last try.
 run_logged() {
   local name="$1" file="${STATE_DIR}/$1" rc try tries=1 from fault pause
   shift
@@ -455,6 +531,15 @@ run_logged() {
     # below names one. For a chart it has the URL of the chart.
     ((try >= tries)) || fault="$(tail -n "+$((from + 1))" "${file}" | grep -E -o "${FETCH_FAULT}" | head -n 1 || true)"
     [[ -n "${fault}" ]] || break
+    if tail -n "+$((from + 1))" "${file}" | grep -q -E 'failed to fetch https://[^ ]+ : '; then
+      if ((SECONDS + FETCH_ADDRESS_INTERVAL >= STEP_DEADLINE)); then
+        log "WARNING: $1 ended with exit code ${rc} after a fetch fault (${fault}), try ${try} of ${tries} for ${name}; ${STEP_LIMIT} leaves no time for one more try"
+        break
+      fi
+      log "WARNING: $1 ended with exit code ${rc} after a fetch fault (${fault}), try ${try} of ${tries} for ${name}; the next try starts when each address that failed answers again"
+      wait_for_addresses "${file}"
+      continue
+    fi
     pause="${FETCH_RETRY_WAITS[try - 1]}"
     # A try that cannot start inside the limit of the step is no try.
     if ((SECONDS + pause >= STEP_DEADLINE)); then
