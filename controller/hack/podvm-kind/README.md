@@ -683,7 +683,10 @@ because the second cluster needs the address of the first.
 
 The lane starts on a pull request that changes this folder, the script, or
 the requests and the spec files of the backend in the suite, on a nightly
-schedule and by hand, and it is advisory: no merge waits for it.
+schedule and by hand, and it is advisory: no merge waits for it. On a pull
+request it runs the leg `scenarios` alone, because each leg holds a runner
+with KVM for most of an hour. The schedule runs all five legs. A run by hand
+runs all five too, or the one leg that its input `leg` names.
 
 ## Known obstacles
 

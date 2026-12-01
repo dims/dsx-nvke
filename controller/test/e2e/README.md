@@ -55,7 +55,7 @@ The entries of the `podvm` backend create clusters whose control plane nodes are
 | `podvm with etcd encryption` | `podvm-encryption` | `encryption` | Encryption at rest and the rotation of the key. And what no other entry checks or only this backend has: pod traffic right after the create, the endpoint and the placement of the control plane pods, a lost control plane pod, and nothing left on the management cluster after the delete |
 | `podvm brownfield OIDC enablement` | `podvm-oidc-enable` | `encryption` | OIDC on a cluster that was created without it, and then a fourth control plane node |
 
-Each entry also has the label `podvm`. A leg is one job of the lane `PodVM E2E`. `controller/hack/ci/podvm-e2e.sh` names the label filter of each leg, and `PODVM_E2E_LEG` selects one.
+Each entry also has the label `podvm`. A leg is one job of the lane `PodVM E2E`. `controller/hack/ci/podvm-e2e.sh` names the label filter of each leg, and `PODVM_E2E_LEG` selects one. A pull request runs the leg `scenarios`, and so the entry `podvm` alone. The nightly schedule and a run by hand run all five legs, as the other backends keep their full rows for `main`, the schedule and a run by hand.
 
 The entry `podvm brownfield OIDC enablement` needs a node agent that waits, after it wrote the authentication configuration of a node, until the API server of that node has loaded it. NVKE reports OIDC as enabled when the last node agent has answered, and the Service of the endpoint gives a call to any of the three API servers. With a node agent that answers at once, the API server of the last node answers 401 to a SPIRE token for about ten seconds after that report.
 
