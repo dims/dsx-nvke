@@ -166,20 +166,17 @@ case "${LEG}" in
     LEG_FAIL_FAST=true
     LEG_GINKGO_TIMEOUT=45m
     ;;
-  # The "podvm with etcd encryption" entry: one cluster that is born with
-  # etcd encryption, with the rotation of its key.
+  # Two entries that start with three control plane nodes. The "podvm with
+  # etcd encryption" entry is one cluster that is born with etcd encryption,
+  # with the rotation of its key. The "podvm brownfield OIDC enablement"
+  # entry is one cluster that gets OIDC after its create, and then a fourth
+  # control plane node.
   #
-  # No leg selects the "podvm brownfield OIDC enablement" entry yet, whose
-  # label is podvm-oidc-enable. In one of two runs the spec "authenticates the
-  # controller SPIRE identity on the tenant apiserver" got no "yes" to its
-  # question "can-i delete nodes", nine seconds after NVKE had reported OIDC as
-  # enabled. In the other run the API server of the node that got its
-  # authentication configuration last answered 401 to a SPIRE token for 9.6 s
-  # after that report, and the Service of the endpoint gives a call to any of
-  # the three API servers. The entry joins the leg "encryption" when the node
-  # agent waits until the API server has loaded the configuration.
+  # The specs end at the first failure, for the two clusters, as in the leg
+  # pools.
   encryption)
-    LEG_LABEL_FILTER="podvm-encryption || health"
+    LEG_LABEL_FILTER="podvm-encryption || podvm-oidc-enable || health"
+    LEG_FAIL_FAST=true
     LEG_GINKGO_TIMEOUT=45m
     ;;
 esac

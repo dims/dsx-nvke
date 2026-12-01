@@ -617,16 +617,17 @@ var _ = DescribeTableSubtree("NVKE with backend", withNicoVMSReleaseEntries(
 	// later reads it.
 	//
 	// It needs nvkeOIDCAuth in the deploy path of the host cluster, which
-	// controller/deploy/podvm-e2e has. A person selects it with
-	// "podvm-oidc-enable", and no leg of the pod VM lane does yet.
-	// In one of two runs the spec "authenticates the controller SPIRE identity
-	// on the tenant apiserver" got no "yes" to its question "can-i delete
-	// nodes", nine seconds after NVKE had reported OIDC as enabled. In the other
-	// run the API server of the node that got its authentication configuration
-	// last answered 401 to a SPIRE token for 9.6 s after that report, and the
-	// Service of the endpoint gives a call to any of the three API servers. The
-	// entry joins the leg "encryption" when the node agent waits until the API
-	// server has loaded the configuration.
+	// controller/deploy/podvm-e2e has. The leg "encryption" of the pod VM lane
+	// selects it with "podvm-oidc-enable".
+	//
+	// It also needs a node agent that waits, after it wrote the authentication
+	// configuration of a node, until the API server of that node has loaded
+	// it. NVKE reports OIDC as enabled when the last node agent has answered,
+	// and the Service of the endpoint gives a call to any of the three API
+	// servers. An API server takes a new configuration into use about ten
+	// seconds after the file changed. So with a node agent that answers at
+	// once, the API server of the last node answers 401 to a SPIRE token for
+	// about ten seconds after that report.
 	Entry("podvm brownfield OIDC enablement", Ordered, ContinueOnFailure, Label("podvm", "podvm-oidc-enable"), testSpec{
 		buildSpec: podvmSpec,
 		shape: clusterShape{

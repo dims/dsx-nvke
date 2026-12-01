@@ -146,7 +146,8 @@ jobs:
           # The entries "podvm via nvkectl" and "podvm control-plane
           # controller".
           - controller
-          # The entry "podvm with etcd encryption".
+          # The entries "podvm with etcd encryption" and "podvm brownfield
+          # OIDC enablement".
           - encryption
     # The script stops itself after 75 minutes, which leaves time to keep the
     # diagnostics and to tear down.

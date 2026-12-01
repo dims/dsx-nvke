@@ -673,14 +673,13 @@ PODVM_E2E_LEG=pools make test-e2e-podvm-ci
 | `pools` | The entries `podvm node pools` and `podvm multi pod CIDRs`, and the authentication specs of the NVKE API |
 | `upgrade` | The entry `podvm k8s upgrade`. The leg builds the node image of Kubernetes 1.37.0 and loads it into the kind nodes |
 | `controller` | The entries `podvm via nvkectl` and `podvm control-plane controller` |
-| `encryption` | The entry `podvm with etcd encryption` |
+| `encryption` | The entries `podvm with etcd encryption` and `podvm brownfield OIDC enablement` |
 
 Each leg also runs the three health specs of the NVKE controller.
 [The podvm backend](../../test/e2e/README.md#the-podvm-backend) says what each
 entry checks, and what the entries of the other backends check and this one
 does not run. A leg with two entries ends its specs at the first failure,
-because the second cluster needs the address of the first. No leg runs the
-entry `podvm brownfield OIDC enablement` yet, and that page says why.
+because the second cluster needs the address of the first.
 
 The lane starts on a pull request that changes this folder, the script, or
 the requests and the spec files of the backend in the suite, on a nightly
