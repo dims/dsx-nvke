@@ -13,6 +13,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/intstr"
 	"k8s.io/utils/ptr"
 	clusterv1 "sigs.k8s.io/cluster-api/api/core/v1beta2"
@@ -400,9 +401,14 @@ func (r *MachineReconciler) deletePodWithNoNode(ctx context.Context, pod *corev1
 }
 
 // createPodResources makes what a pod needs and then the pod: the copy of the
-// bootstrap Secret, the two volume claims, the pod. Each step leaves an object
-// that exists as it is, so the pod of a lost pod gets the claims and the
-// Secret of the pod before it.
+// bootstrap Secret, the two volume claims, the record of the claims, the pod.
+// Each step leaves an object that exists as it is, so the pod of a lost pod
+// gets the claims and the Secret of the pod before it.
+//
+// The record of the claims is in the API server before the first pod exists.
+// A guest can write to a claim only from the start of a pod that mounts it, so
+// the record is there before any state of the node is. A write of the record
+// that fails ends the run, and no pod is made.
 func (r *MachineReconciler) createPodResources(
 	ctx context.Context,
 	machine *infrav1.PodVMMachine,
@@ -412,14 +418,20 @@ func (r *MachineReconciler) createPodResources(
 ) error {
 	labels := resourceLabels(machine, ownerMachine)
 
+	recorded, err := r.claimRecordOf(ctx, machine)
+	if err != nil {
+		return err
+	}
+
 	if err := r.ensureBootstrapSecret(ctx, machine, ownerMachine, labels, logger); err != nil {
 		return err
 	}
-	for _, claim := range []*corev1.PersistentVolumeClaim{
-		buildClaim(machine, varClaimName(machine.Status.PodName), machine.Spec.Volumes.Var, labels),
-		buildClaim(machine, etcdClaimName(machine.Status.PodName), machine.Spec.Volumes.Etcd, labels),
-	} {
-		if err := r.ensureClaim(ctx, machine, claim, logger); err != nil {
+	varClaim, etcdClaim, err := r.ensureClaims(ctx, machine, labels, logger)
+	if err != nil {
+		return err
+	}
+	if !claimsCanHoldState(recorded) {
+		if err := r.recordVolumeClaims(ctx, machine, varClaim.UID, etcdClaim.UID, logger); err != nil {
 			return err
 		}
 	}
@@ -520,32 +532,147 @@ func (r *MachineReconciler) ensureBootstrapSecret(
 	return nil
 }
 
-// ensureClaim makes one volume claim when it does not exist. A claim that
-// exists stays as it is: it holds the state of the node.
+// ensureClaims makes the two volume claims of a machine when they do not
+// exist. It returns the claim of /var and the claim of etcd.
+func (r *MachineReconciler) ensureClaims(
+	ctx context.Context,
+	machine *infrav1.PodVMMachine,
+	labels map[string]string,
+	logger *slog.Logger,
+) (*corev1.PersistentVolumeClaim, *corev1.PersistentVolumeClaim, error) {
+	varClaim, err := r.ensureClaim(ctx, machine,
+		buildClaim(machine, varClaimName(machine.Status.PodName), machine.Spec.Volumes.Var, labels), logger)
+	if err != nil {
+		return nil, nil, err
+	}
+	etcdClaim, err := r.ensureClaim(ctx, machine,
+		buildClaim(machine, etcdClaimName(machine.Status.PodName), machine.Spec.Volumes.Etcd, labels), logger)
+	if err != nil {
+		return nil, nil, err
+	}
+	return varClaim, etcdClaim, nil
+}
+
+// ensureClaim makes one volume claim when it does not exist, and returns the
+// claim as the API server holds it. A claim that exists stays as it is: it
+// holds the state of the node.
 func (r *MachineReconciler) ensureClaim(
 	ctx context.Context,
 	machine *infrav1.PodVMMachine,
 	claim *corev1.PersistentVolumeClaim,
 	logger *slog.Logger,
-) error {
+) (*corev1.PersistentVolumeClaim, error) {
 	key := client.ObjectKeyFromObject(claim)
 	existing := &corev1.PersistentVolumeClaim{}
 	err := r.apiReader.Get(ctx, key, existing)
 	if err == nil {
 		if !ownedBy(existing, machine) {
-			return resourceConflict("PersistentVolumeClaim", key)
+			return nil, resourceConflict("PersistentVolumeClaim", key)
 		}
-		return nil
+		return existing, nil
 	}
 	if !apierrors.IsNotFound(err) {
-		return fmt.Errorf("failed to get PersistentVolumeClaim %s: %w", key, err)
+		return nil, fmt.Errorf("failed to get PersistentVolumeClaim %s: %w", key, err)
 	}
 
 	if err := r.client.Create(ctx, claim); err != nil {
-		return createProblem("PersistentVolumeClaim", key, err)
+		return nil, createProblem("PersistentVolumeClaim", key, err)
 	}
 	logger.Info("Made a volume claim", "claim", key.Name, "podNamespace", key.Namespace)
+	return claim, nil
+}
+
+// claimsCanHoldState reports whether a guest of the machine can have written
+// to its volume claims. That is so for a machine with the record of its
+// claims, which the provider writes before it makes the first pod. It is also
+// so for a provisioned machine. A provisioned machine with no record was made
+// before the provider kept the record.
+func claimsCanHoldState(machine *infrav1.PodVMMachine) bool {
+	return machine.Status.VolumeClaims != nil || ptr.Deref(machine.Status.Initialization.Provisioned, false)
+}
+
+// claimRecordOf returns the machine to read the record of the volume claims
+// and the provisioned flag from. The provider writes each of them one time
+// and never takes it back, so a cached machine that has the record is enough.
+// A cached machine with no record proves nothing, because the cache can lag
+// behind the write. The API server answers then.
+//
+// It returns errMachineGone when the API server no longer has the machine.
+func (r *MachineReconciler) claimRecordOf(ctx context.Context, machine *infrav1.PodVMMachine) (*infrav1.PodVMMachine, error) {
+	if machine.Status.VolumeClaims != nil {
+		return machine, nil
+	}
+	current := &infrav1.PodVMMachine{}
+	if err := r.apiReader.Get(ctx, client.ObjectKeyFromObject(machine), current); err != nil {
+		if apierrors.IsNotFound(err) {
+			return nil, errMachineGone
+		}
+		return nil, fmt.Errorf("failed to read the volume claim record of PodVMMachine %s: %w", machine.Name, err)
+	}
+	if current.UID != machine.UID {
+		// A later machine has the name. The machine of this run is gone.
+		return nil, errMachineGone
+	}
+	return current, nil
+}
+
+// recordVolumeClaims writes the record of the two volume claims of a machine:
+// the UID of each. A later claim with the same name has another UID.
+func (r *MachineReconciler) recordVolumeClaims(
+	ctx context.Context,
+	machine *infrav1.PodVMMachine,
+	varUID, etcdUID types.UID,
+	logger *slog.Logger,
+) error {
+	before := machine.DeepCopy()
+	machine.Status.VolumeClaims = &infrav1.PodVMVolumeClaimsStatus{VarUID: varUID, EtcdUID: etcdUID}
+	if err := r.patchStatus(ctx, machine, before); err != nil {
+		return err
+	}
+	logger.Info("Recorded the volume claims of the machine", "varUID", varUID, "etcdUID", etcdUID)
 	return nil
+}
+
+// recordClaimsOfPod writes the record of the volume claims for a machine that
+// has a pod and no record: a machine that was made before the provider kept
+// the record. The pod mounts the two claims of the machine. The record is
+// written when both exist and carry the owner labels of the machine. Until
+// then the machine has no record, and its provisioned flag stands in for it,
+// see claimsCanHoldState.
+func (r *MachineReconciler) recordClaimsOfPod(
+	ctx context.Context,
+	machine *infrav1.PodVMMachine,
+	pod *corev1.Pod,
+	logger *slog.Logger,
+) error {
+	if pod == nil || machine.Status.VolumeClaims != nil {
+		return nil
+	}
+	recorded, err := r.claimRecordOf(ctx, machine)
+	if err != nil {
+		return err
+	}
+	if recorded.Status.VolumeClaims != nil {
+		// The cache does not show the record yet.
+		return nil
+	}
+
+	uids := make([]types.UID, 0, 2)
+	for _, name := range []string{varClaimName(machine.Status.PodName), etcdClaimName(machine.Status.PodName)} {
+		key := client.ObjectKey{Namespace: machine.Status.PodNamespace, Name: name}
+		claim := &corev1.PersistentVolumeClaim{}
+		if err := r.apiReader.Get(ctx, key, claim); err != nil {
+			if apierrors.IsNotFound(err) {
+				return nil
+			}
+			return fmt.Errorf("failed to get PersistentVolumeClaim %s: %w", key, err)
+		}
+		if !ownedBy(claim, machine) {
+			return nil
+		}
+		uids = append(uids, claim.UID)
+	}
+	return r.recordVolumeClaims(ctx, machine, uids[0], uids[1], logger)
 }
 
 // deleteMachineResources deletes the pod, the two volume claims and the copy

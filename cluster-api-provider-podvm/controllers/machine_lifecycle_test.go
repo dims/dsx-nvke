@@ -52,6 +52,8 @@ func TestMachineReconcilerMakesALostPodAgainWithTheSameIdentity(t *testing.T) {
 			markKept(t, k8sClient, &corev1.PersistentVolumeClaim{}, varClaimName(testMachineName))
 			markKept(t, k8sClient, &corev1.PersistentVolumeClaim{}, etcdClaimName(testMachineName))
 			markKept(t, k8sClient, &corev1.Secret{}, bootstrapSecretName(testMachineName))
+			record := getInfraMachine(t, k8sClient, testMachineName).Status.VolumeClaims
+			require.Equal(t, claimRecord(t, k8sClient), record)
 
 			source := newBootstrapDataSecret(testMachineName)
 			if test.loseSource {
@@ -80,10 +82,12 @@ func TestMachineReconcilerMakesALostPodAgainWithTheSameIdentity(t *testing.T) {
 			require.Equal(t, firstPod.Spec, newPod.Spec)
 			require.Equal(t, firstPod.Labels, newPod.Labels)
 
-			// The claims and the Secret copy are the ones from before.
+			// The claims and the Secret copy are the ones from before, and so
+			// is the record of the claims.
 			requireKept(t, k8sClient, &corev1.PersistentVolumeClaim{}, varClaimName(testMachineName))
 			requireKept(t, k8sClient, &corev1.PersistentVolumeClaim{}, etcdClaimName(testMachineName))
 			requireKept(t, k8sClient, &corev1.Secret{}, bootstrapSecretName(testMachineName))
+			require.Equal(t, record, getInfraMachine(t, k8sClient, testMachineName).Status.VolumeClaims)
 			secretCopy := &corev1.Secret{}
 			require.NoError(t, k8sClient.Get(context.Background(),
 				client.ObjectKey{Namespace: testPodNamespace, Name: bootstrapSecretName(testMachineName)}, secretCopy))

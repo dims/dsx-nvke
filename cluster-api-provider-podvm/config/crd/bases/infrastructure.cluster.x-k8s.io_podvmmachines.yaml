@@ -342,6 +342,30 @@ spec:
                   makes the first of them, so a delete finds them without the
                   PodVMCluster.
                 type: string
+              volumeClaims:
+                description: |-
+                  VolumeClaims is the record of the two volume claims of the machine.
+                  The provider writes it one time: after both claims exist, and before it
+                  makes the first pod of the machine. A guest can write to a claim only
+                  from the start of a pod that mounts it. So the claims of a machine with
+                  no record, and with no provisioned flag, hold no state of a node.
+
+                  A machine that has a pod and no record gets the record when both of its
+                  claims exist. Such a machine was made before the provider kept the
+                  record.
+                properties:
+                  etcdUID:
+                    description: EtcdUID is the UID of the volume claim of the etcd
+                      volume.
+                    type: string
+                  varUID:
+                    description: VarUID is the UID of the volume claim of the /var
+                      volume.
+                    type: string
+                required:
+                - etcdUID
+                - varUID
+                type: object
             type: object
         type: object
     served: true
