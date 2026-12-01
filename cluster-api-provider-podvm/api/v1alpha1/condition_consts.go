@@ -81,6 +81,15 @@ const (
 	// namespace or a quota. The message carries the answer of the API server.
 	CreateRejectedReason = "CreateRejected"
 
+	// VolumeClaimLostReason means a volume claim of a machine whose claims
+	// can hold the state of a node is lost: the claim is gone, is being
+	// deleted, lost its volume, or is not the claim that the provider
+	// recorded for the machine. The provider makes no empty claim in its
+	// place and no pod, because the node would start with no state under the
+	// identity of the machine. The message names each lost claim. The way
+	// out is a new machine.
+	VolumeClaimLostReason = "VolumeClaimLost"
+
 	// WaitingForPodReason means the pod exists and does not run yet, or the
 	// pod of a provisioned machine was lost and its new pod does not run yet.
 	// A pod that the scheduler cannot place has one of the two reasons below.

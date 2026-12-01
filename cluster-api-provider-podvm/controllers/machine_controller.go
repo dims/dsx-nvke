@@ -385,6 +385,10 @@ func (r *MachineReconciler) allocateAddress(
 // for any reason, is made again with the same name, claims, address and
 // hardware address, so the node comes back with its state.
 //
+// A later pod needs both volume claims of the machine as they were. When one
+// of them is lost, the provider makes no empty claim and no pod, and the
+// Ready condition has the reason VolumeClaimLost. See requireClaims.
+//
 // While a later pod starts, status.addresses, the provider ID and the
 // provisioned flag stay as they are. The NVKE controller already knows the
 // node by them, and it reads a removed address or provider ID as a lost
