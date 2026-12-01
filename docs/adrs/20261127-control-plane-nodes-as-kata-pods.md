@@ -3,6 +3,8 @@
 **Status:** proposed
 **Date:** 2026-11-27
 
+The provider that this record proposes is an experiment. It is not a supported way to host a control plane. The README of `cluster-api-provider-podvm` has its status and what a supported preview needs.
+
 ## Context
 
 The [roadmap](../../ROADMAP.md) lists "Run control planes on virtual machines" as work in progress. Today the control plane follows the provider of its cluster (`CreateClusterControlPlaneConfig` in [`openapi.yaml`](../../controller/api/openapi.yaml)), and with NVIDIA Infra Controller (NICo) each control plane node is a dedicated bare-metal machine.
