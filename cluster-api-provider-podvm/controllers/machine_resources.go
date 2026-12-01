@@ -6,6 +6,7 @@ package controllers
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -408,7 +409,8 @@ func (r *MachineReconciler) deletePodWithNoNode(ctx context.Context, pod *corev1
 // The record of the claims is in the API server before the first pod exists.
 // A guest can write to a claim only from the start of a pod that mounts it, so
 // the record is there before any state of the node is. A write of the record
-// that fails ends the run, and no pod is made.
+// that fails ends the run, and no pod is made. That holds also for a write
+// that the API server accepts and does not keep, see recordVolumeClaims.
 //
 // The provider makes the claims only for a machine whose claims cannot hold
 // state yet. For each other machine it makes no claim. It checks the two
@@ -674,6 +676,12 @@ func (r *MachineReconciler) claimRecordOf(ctx context.Context, machine *infrav1.
 	if machine.Status.VolumeClaims != nil {
 		return machine, nil
 	}
+	return r.machineFromAPIServer(ctx, machine)
+}
+
+// machineFromAPIServer reads the machine directly from the API server. It
+// returns errMachineGone when the API server no longer has the machine.
+func (r *MachineReconciler) machineFromAPIServer(ctx context.Context, machine *infrav1.PodVMMachine) (*infrav1.PodVMMachine, error) {
 	current := &infrav1.PodVMMachine{}
 	if err := r.apiReader.Get(ctx, client.ObjectKeyFromObject(machine), current); err != nil {
 		if apierrors.IsNotFound(err) {
@@ -690,16 +698,40 @@ func (r *MachineReconciler) claimRecordOf(ctx context.Context, machine *infrav1.
 
 // recordVolumeClaims writes the record of the two volume claims of a machine:
 // the UID of each. A later claim with the same name has another UID.
+//
+// It then reads the machine from the API server and checks that the record is
+// there. An API server with a PodVMMachine CRD that is older than the provider
+// accepts the write, drops the field that its CRD does not have, and reports
+// no error. The machine would then have a pod and no record. So a record that
+// the API server did not keep is a problem with the reason CRDOutdated, and
+// the caller makes no pod.
 func (r *MachineReconciler) recordVolumeClaims(
 	ctx context.Context,
 	machine *infrav1.PodVMMachine,
 	varUID, etcdUID types.UID,
 	logger *slog.Logger,
 ) error {
+	record := infrav1.PodVMVolumeClaimsStatus{VarUID: varUID, EtcdUID: etcdUID}
 	before := machine.DeepCopy()
-	machine.Status.VolumeClaims = &infrav1.PodVMVolumeClaimsStatus{VarUID: varUID, EtcdUID: etcdUID}
+	machine.Status.VolumeClaims = record.DeepCopy()
 	if err := r.patchStatus(ctx, machine, before); err != nil {
 		return err
+	}
+
+	stored, err := r.machineFromAPIServer(ctx, machine)
+	if err != nil {
+		return err
+	}
+	if stored.Status.VolumeClaims == nil || *stored.Status.VolumeClaims != record {
+		// The machine of this run must not show a record that the API server
+		// does not have.
+		machine.Status.VolumeClaims = nil
+		return &machineProblem{
+			reason: infrav1.CRDOutdatedReason,
+			message: "The API server did not keep status.volumeClaims of this PodVMMachine: the PodVMMachine CRD of the host " +
+				"cluster does not have the field. The provider makes no pod for a machine with no record of its volume claims. " +
+				"Apply the manifests of the provider again",
+		}
 	}
 	logger.Info("Recorded the volume claims of the machine", "varUID", varUID, "etcdUID", etcdUID)
 	return nil
@@ -711,6 +743,10 @@ func (r *MachineReconciler) recordVolumeClaims(
 // written when both exist and carry the owner labels of the machine. Until
 // then the machine has no record, and its provisioned flag stands in for it,
 // see claimsCanHoldState.
+//
+// A record that the API server does not keep is no reason to stop here. The
+// pod of the machine exists, and the rest of the run reports it. The log has
+// a warning for each such run.
 func (r *MachineReconciler) recordClaimsOfPod(
 	ctx context.Context,
 	machine *infrav1.PodVMMachine,
@@ -744,7 +780,14 @@ func (r *MachineReconciler) recordClaimsOfPod(
 		}
 		uids = append(uids, claim.UID)
 	}
-	return r.recordVolumeClaims(ctx, machine, uids[0], uids[1], logger)
+
+	err = r.recordVolumeClaims(ctx, machine, uids[0], uids[1], logger)
+	var problem *machineProblem
+	if errors.As(err, &problem) && problem.reason == infrav1.CRDOutdatedReason {
+		logger.Warn("Machine has a pod and no record of its volume claims", "reason", problem.reason, "message", problem.message)
+		return nil
+	}
+	return err
 }
 
 // deleteMachineResources deletes the pod, the two volume claims and the copy
