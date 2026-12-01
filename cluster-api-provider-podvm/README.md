@@ -874,9 +874,10 @@ provider in the form of this page shows these:
   Service whose selector the provider sets back. Their tests use a fake
   client, with no load balancer and no controller that fills the endpoints of
   a Service.
-- A lost volume claim: the record in `status.volumeClaims`, the reason
-  `VolumeClaimLost`, and the replace of such a node. Their tests use a fake
-  client, with no volume and no NVKE controller.
+- A lost volume claim in another form than a claim that is gone: a claim
+  with another UID than the record has, a claim that is being deleted, and a
+  claim in the phase `Lost`. And the reason `CRDOutdated`. Their tests use a
+  fake client, with no volume and no NVKE controller.
 
 One restart of the container `node` in place ran, on arm64 with a guest that
 boots with ACPI. The container of a control plane node ended after a reboot in
@@ -884,6 +885,13 @@ the node. The kubelet started it again in the same pod, and the node was Ready
 117 s after the reboot.
 [Kata on arm64](node-image/README.md#kata-on-arm64) in the README of the node
 image has the rest.
+
+One case of a lost volume claim ran, in the CI lane on amd64 and with the
+same spec on arm64. The spec read the record of the two claims of one
+control plane machine, and deleted its etcd volume claim and its pod. The
+provider gave the machine the reason `VolumeClaimLost` and made no claim and
+no pod in the minute after it. NVKE then replaced the node, and the new
+machine had a record of its own claims.
 
 ## Use with the NVKE controller
 
