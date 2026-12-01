@@ -399,14 +399,32 @@ run_step() {
 
 # limited COMMAND...: a program of the step, under what is left of the limit of
 # the step. Not for a shell function: timeout runs a program.
+#
+# timeout ends with 124 when it ended the program at the limit, and with 137
+# when the program did not end on SIGTERM and got SIGKILL 30 s later. Both
+# codes also come before the limit. 137 is the exit code of a program that
+# another process ended with SIGKILL, as the kernel does when the memory
+# runs out: the caller gets it and names the signal. 124 then means that
+# timeout itself got a signal, which it passes on to the program. So the
+# limit is named only when it has passed.
 limited() {
-  local left=$((STEP_DEADLINE - SECONDS)) rc=0
+  local left=$((STEP_DEADLINE - SECONDS)) rc=0 started="${SECONDS}"
   ((left > 0)) || fail "${STEP_LIMIT} passed before $1 started"
   timeout --kill-after=30 "${left}" "$@" || rc=$?
   if ((rc == 124 || rc == 137)); then
-    fail "$1 did not end within ${STEP_LIMIT}"
+    ((SECONDS - started < left)) || fail "$1 did not end within ${STEP_LIMIT}"
+    ((rc != 124)) || fail "$1 was ended by a signal $((SECONDS - started)) s after its start, and not by ${STEP_LIMIT}"
   fi
   return "${rc}"
+}
+
+# ended_by CODE: for a message with the exit code of a command, the signal
+# that ended the command. An exit code above 128 is 128 plus the number of
+# that signal. It prints nothing for another exit code.
+ended_by() {
+  local signal=""
+  (($1 <= 128)) || signal="$(kill -l "$1" 2>/dev/null || true)"
+  [[ -z "${signal}" ]] || printf ', which is the signal %s' "${signal}"
 }
 
 # run_logged FILE COMMAND...: the same, with the output in a file of the
@@ -445,7 +463,7 @@ run_logged() {
     log "WARNING: $1 ended with exit code ${rc} after a fetch fault (${fault}), try ${try} of ${tries} for ${name}; the next try starts in ${pause} s"
     sleep "${pause}"
   done
-  fail "$1 ended with exit code ${rc}$( ((try == 1)) || echo " in try ${try} of ${tries}"); the end of its output is below, and all of it is in ${file}"
+  fail "$1 ended with exit code ${rc}$(ended_by "${rc}")$( ((try == 1)) || echo " in try ${try} of ${tries}"); the end of its output is below, and all of it is in ${file}"
 }
 
 # Each call of kubectl, nvkectl and the API has a limit of its own, so that a
@@ -2317,7 +2335,7 @@ step_suite() {
   suite_results
   if ((rc != 0)); then
     failed="$(suite_spec_states | awk -F'\t' '$1 != "passed" && $1 != "skipped" {n++; if (n == 1) first = $2} END {if (n) printf "%s spec(s) did not pass, the first: %s", n, first}')"
-    fail "the specs that match '${LABEL_FILTER}' failed with exit code ${rc}: ${failed:-the report names no spec that failed}"
+    fail "the specs that match '${LABEL_FILTER}' failed with exit code ${rc}$(ended_by "${rc}"): ${failed:-the report names no spec that failed}"
   fi
   # The list of backend-e2e-lib.sh as it is: pod_cidr_test.go, whose spec is
   # for a cluster with two pod ranges, and oidc_test.go, whose first spec
