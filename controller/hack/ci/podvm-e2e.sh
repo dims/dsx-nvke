@@ -157,7 +157,8 @@ case "${LEG}" in
   # "podvm control-plane controller" entry grows the control plane from one
   # node to three and then deletes control plane nodes: one delete that the
   # NVKE controller refuses, one with a fourth node, and one of a node whose
-  # kubelet is stopped.
+  # kubelet is stopped. Its last spec takes the etcd volume claim and the pod
+  # of a control plane node away and replaces that node.
   #
   # The specs end at the first failure, for the two clusters, as in the leg
   # pools.

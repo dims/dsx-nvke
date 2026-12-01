@@ -569,6 +569,12 @@ var _ = DescribeTableSubtree("NVKE with backend", withNicoVMSReleaseEntries(
 	// It has no rolling update: the spec rolls the nodes with a new version
 	// alone, and a node of this backend runs the version of its node image.
 	// The "podvm k8s upgrade" entry rolls each control plane node.
+	//
+	// Its last spec is one that only this backend has: a control plane node
+	// loses its etcd volume claim and its pod, and is replaced through NVKE.
+	// It is in this entry because the control plane has three ready nodes
+	// after the delete specs, and nothing follows it but the delete of the
+	// cluster.
 	Entry("podvm control-plane controller", Ordered, ContinueOnFailure, Label("podvm", "podvm-cp-controller"), testSpec{
 		buildSpec: podvmSpec,
 		shape: clusterShape{
@@ -582,6 +588,7 @@ var _ = DescribeTableSubtree("NVKE with backend", withNicoVMSReleaseEntries(
 			controlPlaneNodeLabels:       true,
 			controlPlaneControllerUpdate: true,
 			controlPlaneControllerDelete: true,
+			podvmLostVolumeClaim:         true,
 		},
 	}),
 	// A cluster of the podvm backend that is born with etcd encryption, as
@@ -956,6 +963,9 @@ func tenantSubtree(resolve managementResolver) func(spec testSpec) {
 			if spec.validate.controlPlaneControllerRebalance {
 				validateControllerManagedControlPlaneRebalance(&test)
 			}
+			if spec.validate.podvmLostVolumeClaim {
+				validatePodVMLostVolumeClaim(&test)
+			}
 			if spec.validate.nodePoolLifecycle {
 				validateAdditionalNodePool(&test)
 			}
@@ -1293,6 +1303,10 @@ type validations struct {
 	// backend, that the management cluster has no pod, volume claim, Service
 	// or provider object of the cluster, and that its volumes are free.
 	podvmCleanup bool
+	// podvmLostVolumeClaim deletes the etcd volume claim and the pod of one
+	// control plane node of a cluster of the podvm backend, checks that the
+	// provider makes no empty claim, and replaces the node through NVKE.
+	podvmLostVolumeClaim bool
 }
 
 // managementCluster is the cluster the controller runs on, which a tenant test reaches
