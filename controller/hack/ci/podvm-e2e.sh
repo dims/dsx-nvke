@@ -234,12 +234,17 @@ FETCHING_LOGS=" guest-kernel-build.log guest-image-build.log kata-deploy-image.l
 # prints it for the build of the guest image and as helm prints it for a
 # chart. A 404 is an answer and is not in it.
 #
-# The last one is a download that failed where curl cannot say why. Kata
-# builds its builder image with "docker build -q", which prints of a RUN line
-# that failed only its exit code, and that RUN line downloads three release
-# files. 22 is the exit code of curl for a status of 400 or more, so here a
-# 404 gets the tries too.
-FETCH_FAULT='429 Too Many Requests|toomanyrequests|httpReadSeeker: failed open|could not fetch content descriptor|TLS handshake timeout|i/o timeout|connection reset by peer|Temporary failure in name resolution|Could not resolve host|50[234] (Bad Gateway|Service Unavailable|Gateway Time-?out)|proxy\.golang\.org.*(stream error|unexpected EOF|connection reset)|The requested URL returned error: (429|5[0-9][0-9]|6[0-9][0-9])|failed to fetch [^ ]+ : (429|5[0-9][0-9]|6[0-9][0-9])|did not complete successfully: exit code: 22'
+# The last one is the builder image of Kata, which the build of the guest
+# image starts with. Kata builds it with "docker build -q", which prints of a
+# RUN line that failed only its exit code. Two RUN lines of that image fetch,
+# and they compile nothing: the first installs packages and downloads three
+# release files, with the script install_gh.sh at its end, and the second
+# installs packages and ends with the removal of the package lists. So each
+# failure of one of them counts as a fetch fault, with each exit code: curl
+# gave 22 for a status of 400 or more, and a script that reports its failed
+# download itself gave 1. A fault that stays, such as a file that is gone,
+# gets the tries too.
+FETCH_FAULT='429 Too Many Requests|toomanyrequests|httpReadSeeker: failed open|could not fetch content descriptor|TLS handshake timeout|i/o timeout|connection reset by peer|Temporary failure in name resolution|Could not resolve host|50[234] (Bad Gateway|Service Unavailable|Gateway Time-?out)|proxy\.golang\.org.*(stream error|unexpected EOF|connection reset)|The requested URL returned error: (429|5[0-9][0-9]|6[0-9][0-9])|failed to fetch [^ ]+ : (429|5[0-9][0-9]|6[0-9][0-9])|(install_gh\.sh|rm -rf /var/lib/apt/lists)" did not complete successfully: exit code: [0-9]+'
 # The seconds before the second, the third and the fourth try. They grow: the
 # place that serves a file can fail for some minutes, and a try right after
 # the failure can meet the same fault.
