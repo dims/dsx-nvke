@@ -24,6 +24,11 @@
 # part of each leg, under PODVM_E2E_LEG: its scenarios, its specs and what
 # else it needs. So a leg that a person runs is the leg that runs here.
 #
+# A pull request runs the leg "scenarios" alone, as the mirror-branch runs of
+# CAPD E2E and of NICo E2E select their core entries alone: each leg holds a
+# runner with KVM for most of an hour. The schedule runs all five, and so
+# does a dispatch, which can name one leg.
+#
 # It has no push to main yet. That and the wider paths
 # come when the nightly runs are green: cluster-api-provider-podvm/**,
 # controller/deploy/podvm-e2e/**, controller/hack/ci/deploy-stack.sh,
@@ -98,6 +103,19 @@ on:
         required: false
         default: ''
         type: string
+      leg:
+        description: >-
+          The leg to run, or "all" for the five legs that the schedule runs.
+        required: false
+        default: all
+        type: choice
+        options:
+          - all
+          - scenarios
+          - pools
+          - upgrade
+          - controller
+          - encryption
 
 permissions: {}
 
@@ -134,21 +152,19 @@ jobs:
         # The names of the legs, and no more. What a leg runs is in
         # controller/hack/ci/podvm-e2e.sh, which stops at its first step on a
         # name that it does not have.
-        leg:
-          # The scenarios of controller/hack/podvm-kind, and then the "podvm"
-          # entry of controller/test/e2e.
-          - scenarios
-          # The entries "podvm node pools" and "podvm multi pod CIDRs", and
-          # the authentication specs.
-          - pools
-          # The entry "podvm k8s upgrade", with a second node image.
-          - upgrade
-          # The entries "podvm via nvkectl" and "podvm control-plane
-          # controller".
-          - controller
-          # The entries "podvm with etcd encryption" and "podvm brownfield
-          # OIDC enablement".
-          - encryption
+        #   scenarios   The scenarios of controller/hack/podvm-kind, and then
+        #               the "podvm" entry of controller/test/e2e.
+        #   pools       The entries "podvm node pools" and "podvm multi pod
+        #               CIDRs", and the authentication specs.
+        #   upgrade     The entry "podvm k8s upgrade", with a second node
+        #               image.
+        #   controller  The entries "podvm via nvkectl" and "podvm
+        #               control-plane controller".
+        #   encryption  The entries "podvm with etcd encryption" and "podvm
+        #               brownfield OIDC enablement".
+        # A push to a mirror branch runs the first one. Each other event runs
+        # all five, but for a dispatch that names one leg in its input.
+        leg: ${{ fromJSON(github.event_name == 'push' && startsWith(github.ref_name, 'pull-request/') && '["scenarios"]' || github.event.inputs.leg && github.event.inputs.leg != 'all' && format('[{0}]', toJSON(github.event.inputs.leg)) || '["scenarios", "pools", "upgrade", "controller", "encryption"]') }}
     # The script stops itself after 75 minutes, which leaves time to keep the
     # diagnostics and to tear down.
     timeout-minutes: 90
